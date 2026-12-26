@@ -94,9 +94,13 @@ static void restoreHeadingTransform(UIView *view) {
     if (applied) objc_setAssociatedObject(view, &kHeadingAppliedTransformKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
+// Any Browse list counts, as for the cards, not only the one measured last: with two of them the titles of the
+// other one lay on its cards.
 static void shiftHeading(UIView *view) {
-    CGFloat gap = (SGHidden(SGRKeyBottomSearch) && sg_list && view.superview == sg_list &&
-                   [sg_list.accessibilityIdentifier isEqualToString:SGRSearchListIdentifier]) ? browseShift() : 0;
+    UIView *list = view.superview;
+    BOOL browse = SGHidden(SGRKeyBottomSearch) && [list.accessibilityIdentifier isEqualToString:SGRSearchListIdentifier];
+    if (browse && list != sg_list && browseShift() > 0) logOnce(@"section titles moved in a list that is not the one measured last");
+    CGFloat gap = browse ? browseShift() : 0;
     if (gap == 0) {
         restoreHeadingTransform(view);
         return;
