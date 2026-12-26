@@ -119,7 +119,7 @@ static void shiftHeading(UIView *view) {
 }
 
 static void shiftVisibleItems(UICollectionView *list) {
-    Class headingClass = SGHidden(SGRKeyBottomSearch) ? NSClassFromString(@"_TtC12Element_List21SupplementaryItemView") : Nil;
+    Class headingClass = NSClassFromString(@"_TtC12Element_List21SupplementaryItemView");
     for (UIView *sub in list.subviews) {
         if ([sub isKindOfClass:UICollectionViewCell.class] && isBrowseCell(((UICollectionViewCell *)sub).contentView)) {
             shift((UICollectionViewCell *)sub);
@@ -259,33 +259,29 @@ static void measureSoon(void) {
 }
 %end
 
-%group SGRLegacyBrowseHeadings
+// Hooked with the setting off too: the field moves to the tab bar and back while Spotify runs. shiftHeading asks for it.
 %hook _TtC12Element_List21SupplementaryItemView
 - (void)applyLayoutAttributes:(UICollectionViewLayoutAttributes *)attributes {
-    if (SGHidden(SGRKeyBottomSearch)) restoreHeadingTransform((UIView *)self);
+    restoreHeadingTransform((UIView *)self);
     %orig;
-    if (SGHidden(SGRKeyBottomSearch)) shiftHeading((UIView *)self);
+    shiftHeading((UIView *)self);
 }
 - (void)layoutSubviews {
     %orig;
-    if (SGHidden(SGRKeyBottomSearch)) shiftHeading((UIView *)self);
+    shiftHeading((UIView *)self);
 }
 - (void)didMoveToSuperview {
     %orig;
-    if (SGHidden(SGRKeyBottomSearch)) shiftHeading((UIView *)self);
+    shiftHeading((UIView *)self);
 }
 - (void)prepareForReuse {
-    if (SGHidden(SGRKeyBottomSearch)) restoreHeadingTransform((UIView *)self);
+    restoreHeadingTransform((UIView *)self);
     %orig;
 }
-%end
 %end
 
 %ctor {
     if (!SGRedesignedUI()) return;
     %init;
-    SGRequireClasses(@[@"_TtC12Element_List18CollectionViewCell"]);
-    if (SGHidden(SGRKeyBottomSearch) && NSClassFromString(@"_TtC12Element_List21SupplementaryItemView")) {
-        %init(SGRLegacyBrowseHeadings);
-    }
+    SGRequireClasses(@[@"_TtC12Element_List18CollectionViewCell", @"_TtC12Element_List21SupplementaryItemView"]);
 }
