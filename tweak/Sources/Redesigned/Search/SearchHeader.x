@@ -826,6 +826,7 @@ static UIScrollView *searchListIn(UIView *root) {
 // (0 on 9.2.10), and the chips under it have then moved up already.
 static CGFloat fieldRowRoom(SGRLegacySearchDock *dock) {
     UIView *slot = dock.originalParent, *stack = dock.filterRow.superview;
+    if (!stack) return 0;
     while (slot && slot.superview != stack) slot = slot.superview;
     return slot ? CGRectGetHeight(slot.bounds) : 0;
 }
