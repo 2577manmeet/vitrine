@@ -308,11 +308,12 @@ static BOOL touches(SGDJNote *note, NSInteger alone) {
 
 // A song that ended untouched after others can have played to an empty room, so it waits. If it never counted, the DJ would learn from every skip and from few of the songs that were let play.
 - (BOOL)waits:(SGDJNote *)note {
-    BOOL away = _waits.count && note.at - _waits[0].at > kAway;
+    double touch = note.at - note.lasted;   // at the earliest: a song can have been paused for long
+    BOOL away = _waits.count && touch - _waits[0].at > kAway;
     if (_waits.count && touches(note, _waits.lastObject.alone)) {
         NSArray<SGDJNote *> *heard = away ? @[] : _waits;
         _waits = [NSMutableArray array];
-        for (SGDJNote *one in heard) if (note.at - one.at <= kThere) [self heard:one];
+        for (SGDJNote *one in heard) if (touch - one.at <= kThere) [self heard:one];
     }
     BOOL counts = note.what == SGDJNotePlayed || note.what == SGDJNoteQueued || note.what == SGDJNoteOwn;
     if (!counts || note.alone < kAlone || note.ahead || note.back || !SGDJHeardOut(note)) return NO;
