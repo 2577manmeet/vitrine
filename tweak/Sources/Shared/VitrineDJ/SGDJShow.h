@@ -34,6 +34,7 @@ NSData *SGDJResampled(NSData *samples, double from, double to);
 @property (nonatomic, copy) NSString *account;    // and its `account`
 @property (nonatomic, copy) NSString *reason;     // SGDJReason's, and the names in it
 @property (nonatomic, copy) NSDictionary<NSString *, NSString *> *names;
+@property (nonatomic, copy) NSDictionary<NSString *, NSString *> *odds;   // SGDJSource's of when it was picked
 @property (nonatomic) double began;               // when it did, in Unix seconds, 0 until then
 @property (nonatomic) BOOL quiet;                 // nothing is said of it: `plain`, played again, or by how much the DJ is to talk
 @property (nonatomic) BOOL recorded;              // its introduction is there, or will not be

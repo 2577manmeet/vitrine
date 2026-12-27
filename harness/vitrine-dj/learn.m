@@ -1,6 +1,7 @@
 // What Vitrine DJ writes down (SGDJNotebook.m), learns from it (SGDJTaste.m), and reads in Spotify's own calls (SGDJSaveIn).
 #import "Shared/AdBlock/Protobuf.h"
 #import "Shared/VitrineDJ/SGDJMessages.h"
+#import "Shared/SpotifyMetadata/SGExtendedMetadata.h"
 #import "Shared/VitrineDJ/SGDJLearning.h"
 #import "Shared/VitrineDJ/SGDJMemory.h"
 #import "Shared/VitrineDJ/SGDJRequest.h"
@@ -636,6 +637,199 @@ static void refused(void) {
     [NSFileManager.defaultManager removeItemAtPath:folder error:nil];
 }
 
+#pragma mark - What a better model needs
+
+static SGPBField *number(uint32_t field, uint8_t wire, const void *bytes, NSUInteger length) {
+    SGPBField *one = [SGPBField new];
+    one.number = field;
+    one.wire = wire;
+    one.payload = [NSData dataWithBytes:bytes length:length];
+    return one;
+}
+static uint64_t zigzag(int64_t value) { return (uint64_t)(value << 1) ^ (uint64_t)(value >> 63); }
+static SGPBField *word(NSString *text, float weight, uint8_t kind) { return SGPBBytes(1, message(@[SGPBString(1, text), number(2, 5, &weight, 4), number(3, 2, &kind, 1)])); }
+
+// A song as Spotify's three answers say it.
+static SGDJSong *factsOf(NSString *address, double at) {
+    SGDJSong *song = [SGDJSong new];
+    song.song = address;
+    song.at = at;
+    uint8_t gid[16] = {1, 2, 3};
+    NSData *some = [NSData dataWithBytes:gid length:16];
+    double tempo = 128.5;
+    [song read:SGPBParse(message(@[SGPBString(2, @"Title"), SGPBBytes(3, message(@[SGPBBytes(1, some), SGPBVarint(4, 2), SGPBBytes(6, message(@[SGPBVarint(1, zigzag(2011)), SGPBVarint(2, zigzag(3))]))])),
+        SGPBBytes(4, message(@[SGPBBytes(1, some)])), SGPBBytes(4, message(@[SGPBBytes(1, some)])), SGPBVarint(7, zigzag(241500)), SGPBVarint(8, zigzag(63)), SGPBVarint(9, 1),
+        SGPBBytes(10, message(@[SGPBString(1, @"isrc"), SGPBString(2, @"USABC9912345")])), SGPBVarint(18, 1), SGPBString(22, @"es"), SGPBString(28, @"Live\tin Rome")])) kind:SGMetadataTrack];
+    [song read:SGPBParse(message(@[number(1, 1, &tempo, 8), SGPBBytes(2, message(@[SGPBString(1, @"F#"), SGPBVarint(2, 1), SGPBBytes(3, message(@[SGPBString(1, @"11A")]))]))])) kind:SGDJMetadataTempo];
+    [song read:SGPBParse(message(@[word(@"calm", 0.4, 2), word(@"rock: soft", 0.9, 1)])) kind:SGDJMetadataWords];
+    return song;
+}
+static NSString *bare(NSString *line) { return [line stringByTrimmingCharactersInSet:NSCharacterSet.newlineCharacterSet]; }
+static NSDictionary<NSString *, SGDJSong *> *songsOf(SGDJSongbook *book, SGDJNotebook *history) {
+    __block NSDictionary *got = nil;
+    [history read:^id(NSArray<SGDJNote *> *notes) { return book.songs; } then:^(id songs) { got = songs; }];
+    while (!got) [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+    return got;
+}
+
+static void records(void) {
+    printf("\nWhat is written down for a better model:\n");
+    SGDJNote *one = played(kStart, @"a", 71);
+    NSString *old = [[[bare(one.line) componentsSeparatedByString:@"\t"] subarrayWithRange:NSMakeRange(0, 18)] componentsJoinedByString:@"\t"];
+    one.zone = -300; one.lasted = 95; one.list = @"playlist"; one.start = SGDJStartNext; one.states = @"sf"; one.ahead = 40; one.back = 12; one.again = 2;
+    SGDJOdds *odds = [SGDJOdds new];
+    odds.ofSource = 0.125; odds.ofSong = 0.3; odds.sources = 9; odds.songs = 50;
+    one.odds = odds;
+    SGDJNote *back = [SGDJNote noteOf:bare(one.line)];
+    CHECK(back.zone == -300 && back.lasted == 95 && [back.list isEqual:@"playlist"] && [back.start isEqual:@"n"] && [back.states isEqual:@"sf"] && back.ahead == 40 && back.back == 12 && back.again == 2 &&
+          back.odds.ofSource == 0.125 && back.odds.ofSong == 0.3 && back.odds.sources == 9 && back.odds.songs == 50, "a line has how the song was left and how likely it was picked");
+    SGDJNote *before = [SGDJNote noteOf:old];
+    CHECK(before.heard == 71 && !before.list && !before.odds && !before.lasted, "a line of an older version is read without that");
+    CHECK([[bare(one.line) componentsSeparatedByString:@"\t"] count] == 27 && [bare(one.line) hasPrefix:old], "and an older version finds its own fields where they were");
+    CHECK([[SGDJNote noteOf:[bare(one.line) stringByAppendingString:@"\tnewer\t7"]].line isEqual:[bare(one.line) stringByAppendingString:@"\tnewer\t7\n"]], "what a newer version added stays when the file is written anew");
+
+    SGDJSong *song = factsOf(@"spotify:track:f", kStart), *read = [SGDJSong songOf:bare(song.line)];
+    BOOL (^whole)(SGDJSong *) = ^BOOL(SGDJSong *of) {
+        return of.tempo == 128.5 && of.pitch == 6 && of.mode == 1 && of.key == 10 && of.artists.count == 2 && [of.album hasPrefix:@"spotify:album:"] && of.albumType == 2 && [of.date isEqual:@"2011-03"] && of.length == 241.5 && of.popularity == 63 &&
+            of.strong && of.lyrics && [of.language isEqual:@"es"] && [of.version hasPrefix:@"Live"] && [of.recording isEqual:@"USABC9912345"] && of.sung == -1 && fabs([of.words[@"calm"] doubleValue] - 0.4) < 0.001;
+    };
+    CHECK(whole(song), "Spotify's answer is read");
+    CHECK(whole(read) && [read.song isEqual:song.song] && read.at == kStart && [read.line isEqual:song.line] && [read.traits isEqual:song.traits] && read.lively == song.lively, "and is the same from its line, with the same traits");
+    CHECK([song.wordList isEqual:@"rock  soft:90:1;calm:40:2"] && ![song.line containsString:@"Title"], "each word has its weight and what it is, and no title is written");
+    CHECK(![SGDJSong songOf:@""] && ![SGDJSong songOf:@"spotify:track:a\t1"], "half a line is none");
+
+    NSString *folder = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString], *path = [folder stringByAppendingPathComponent:@"songs.tsv"];
+    SGDJNotebook *history = [[SGDJNotebook alloc] initWithPath:[folder stringByAppendingPathComponent:@"h.tsv"]];
+    SGDJSongbook *book = [[SGDJSongbook alloc] initWithPath:path];
+    SGDJSong *later = factsOf(@"spotify:track:f", kStart + 9);
+    later.popularity = 70;
+    [book add:@[song, factsOf(@"spotify:track:g", kStart)]];
+    [book add:@[later]];
+    NSDictionary<NSString *, SGDJSong *> *songs = songsOf(book, history);
+    id out = nil;
+    [[NSURL fileURLWithPath:path] getResourceValue:&out forKey:NSURLIsExcludedFromBackupKey error:nil];
+    CHECK(songs.count == 2 && songs[@"spotify:track:f"].popularity == 70 && [out boolValue], "a song is kept once, as it was said last, and not in a backup");
+    NSMutableString *many = [NSMutableString string];
+    for (int i = 0; i < SGDJSongsMost + 40; i++) [many appendString:factsOf([NSString stringWithFormat:@"spotify:track:%d", i], kStart).line];
+    [many appendString:factsOf(@"spotify:track:0", kStart + 1).line];
+    [many writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    double clock = CFAbsoluteTimeGetCurrent();
+    songs = songsOf(book, history);
+    double took = CFAbsoluteTimeGetCurrent() - clock;
+    songs = songsOf(book, history);
+    out = nil;
+    NSURL *url = [NSURL fileURLWithPath:path];
+    [url getResourceValue:&out forKey:NSURLIsExcludedFromBackupKey error:nil];
+    CHECK(songs.count == SGDJSongsMost && songs[@"spotify:track:0"] && !songs[@"spotify:track:1"] && [out boolValue], "%d songs at most, and the oldest go first (%.2f s to read on this Mac)", SGDJSongsMost, took);
+    [book erase];
+    CHECK(!songsOf(book, history).count, "erased, nothing is left");
+    [NSFileManager.defaultManager removeItemAtPath:folder error:nil];
+    CHECK([SGDJListOf(@"spotify:user:someone:collection") isEqual:@"liked"] && [SGDJListOf(@"spotify:album:x") isEqual:@"album"] && [SGDJListOf(@"spotify:internal:vitrine-dj:1") isEqual:@"dj"] && [SGDJListOf(@"spotify:user:someone") isEqual:@"other"] && [SGDJListOf(nil) isEqual:@"other"],
+          "where a song played from is a word, never a name");
+    CHECK([tasteOf(@[note(SGDJNoteAutoplay, kStart, @"a")]) drawTo:artist(@"a") at:kStart] == 1, "nothing is learned from what Autoplay plays");
+}
+
+// What is asked of Spotify, and when.
+static void asks(void) {
+    printf("\nSongs that Spotify is asked about:\n");
+    NSString *folder = SGDJLearningFolder = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    double now = NSDate.date.timeIntervalSince1970;
+    sLearns = YES;
+    signs(@"asks", YES);
+    CHECK(!SGDJSongsToAsk(YES), "none when nothing was played");
+    int __block count = 0;
+    SGDJNote *(^own)(void) = ^{
+        SGDJNote *one = note(SGDJNoteOwn, now + count++, @"o");
+        one.end = SGDJEndFinished;
+        return one;
+    };
+    for (int i = 0; i < SGDJSongsWait - 1; i++) SGDJLearn(own());
+    CHECK(!SGDJSongsToAsk(NO), "none for each song");
+    SGDJNote *known = own();
+    known.facts = factsOf(known.song, now);
+    SGDJLearn(known);
+    CHECK(!SGDJSongsToAsk(NO), "none for a song that was looked up with its set");
+    SGDJNote *newest = own();
+    SGDJLearn(newest);
+    NSArray *asked = SGDJSongsToAsk(NO);
+    CHECK(asked.count == SGDJSongsWait && [asked[0] isEqual:newest.song] && !SGDJSongsToAsk(NO) && !SGDJSongsToAsk(YES), "%d at once, the newest first, and not again when that fails", SGDJSongsWait);
+    NSMutableDictionary *found = [NSMutableDictionary dictionary];
+    for (NSString *song in [asked subarrayWithRange:NSMakeRange(0, 5)]) found[song] = factsOf(song, now);
+    double plain = [SGDJTasteNow() leanTo:factsOf(@"x", 0).traits late:NO at:now + 100];
+    __block BOOL done = NO;
+    SGDJKeepSongs(asked, found);
+    SGDJLearningBegin(^{ done = YES; });
+    while (!done) [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+    printf("      the lean to their traits: %.2f before, %.2f after\n", plain, [SGDJTasteNow() leanTo:factsOf(@"x", 0).traits late:NO at:now + 100]);
+    NSString *path = [folder stringByAppendingPathComponent:@"DJ-asks-songs.tsv"];
+    SGDJLearningFlush();
+    NSString *text = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+    CHECK([[text componentsSeparatedByString:@"\n"] count] == SGDJSongsWait + 2, "all are written, also those that Spotify does not know");
+    signs(nil, NO);
+    signs(@"asks", YES);
+    SGDJLearn(own());
+    CHECK([SGDJSongsToAsk(YES) count] == 1, "after a relaunch only what is new is asked, with the next set");
+    SGDJLearn(own());
+    SGDJLearn(known);
+    CHECK(!SGDJSongsToAsk(YES), "and not again within the hour");
+    signs(@"other", YES);
+    CHECK(!SGDJSongsToAsk(YES) && ![NSFileManager.defaultManager fileExistsAtPath:[folder stringByAppendingPathComponent:@"DJ-other-songs.tsv"]], "another account has no songs of it");
+    signs(@"asks", YES);
+    asked = SGDJSongsToAsk(YES);
+    SGDJForgetAll();
+    SGDJKeepSongs(asked, @{asked[0]: factsOf(asked[0], now)});
+    SGDJLearningFlush();
+    CHECK(asked.count && ![NSFileManager.defaultManager fileExistsAtPath:path] && ![NSFileManager.defaultManager fileExistsAtPath:[folder stringByAppendingPathComponent:@"DJ-asks.tsv"]],
+          "forgotten, both files are gone, and an answer that comes later is not kept");
+    sLearns = NO;
+    SGDJLearn(own());
+    SGDJKeepSongs(asked, @{asked[0]: factsOf(asked[0], now)});
+    SGDJLearningFlush();
+    CHECK(![NSFileManager.defaultManager fileExistsAtPath:path] && !SGDJSongsToAsk(YES), "nothing is written with the switch off");
+    sLearns = YES;
+    [NSFileManager.defaultManager removeItemAtPath:folder error:nil];
+}
+
+static void odds(void) {
+    printf("\nHow likely a pick was:\n");
+    srand48(5);
+    NSMutableArray<SGDJSource *> *sources = [NSMutableArray array];
+    for (int i = 0; i < 14; i++) {
+        SGDJSource *source = [SGDJSource source:[NSString stringWithFormat:@"s%d", i] kind:(SGDJKind)(i < 7 ? SGDJKindMix : i == 7 ? SGDJKindPopular : i == 8 ? SGDJKindNew : i == 9 ? SGDJKindRadio : i == 10 ? SGDJKindFamiliar : i == 11 ? SGDJKindHoliday : i == 12 ? SGDJKindYear : SGDJKindNow)];
+        source.held = i == 2 || i == 7;
+        source.spent = i == 3;
+        [sources addObject:source];
+    }
+    NSMutableDictionary *taste = [NSMutableDictionary dictionaryWithDictionary:@{@"s1": @1.2, @"s4": @-0.8}];
+    for (NSInteger kind = 0; kind < SGDJKinds; kind++) taste[SGDJKindSubject(kind)] = @(0.4 + 0.6 * drand48());
+    double worst = 0, sums = 0;
+    enum { kDraws = 40000 };
+    for (NSUInteger set = 0; set < 12; set++) {
+        NSString *last = set % 3 == 1 ? @"s8" : set % 3 == 2 ? @"s11" : nil;
+        NSArray *these = set == 11 ? [sources subarrayWithRange:NSMakeRange(0, 1)] : sources;
+        if (set == 11) last = @"s0";
+        NSDictionary<NSString *, NSNumber *> *chances = SGDJChances(these, set, last, taste);
+        NSCountedSet *drawn_ = [NSCountedSet set];
+        for (int i = 0; i < kDraws; i++) [drawn_ addObject:SGDJNextSource(these, set, last, taste, ^{ return drand48(); }).uri];
+        for (SGDJSource *source in these) worst = MAX(worst, fabs(chances[source.uri].doubleValue - [drawn_ countForObject:source.uri] / (double)kDraws));
+        sums = MAX(sums, fabs([[chances.allValues valueForKeyPath:@"@sum.self"] doubleValue] - 1));
+    }
+    CHECK(worst < 0.012 && sums < 1e-6, "the chance of a source is the share of 40,000 draws (at most %.4f off)", worst);
+
+    NSMutableArray<NSString *> *songs = [NSMutableArray array];
+    for (int i = 0; i < 20; i++) [songs addObject:[NSString stringWithFormat:@"%d", i]];
+    for (int stays = 0; stays < 2; stays++) {
+        double (^lean)(NSString *) = ^double(NSString *song) { return (song.intValue % 5 - 2) * 0.9; };
+        NSCountedSet *drawn_ = [NSCountedSet set];
+        for (int i = 0; i < kDraws; i++) for (NSString *song in SGDJLeaned(songs, stays, 7, lean, ^{ return drand48(); })) [drawn_ addObject:song];
+        NSArray<NSNumber *> *chances = SGDJDrawn(songs, stays, 7, lean);
+        worst = 0;
+        for (NSUInteger i = 0; i < songs.count; i++) worst = MAX(worst, fabs(chances[i].doubleValue - [drawn_ countForObject:songs[i]] / (double)kDraws));
+        CHECK(worst < 0.03, "and that of a song close to its share%s (at most %.3f off)", stays ? " when the first one stays" : "", worst);
+    }
+    CHECK([SGDJDrawn(@[@"a", @"b"], NO, 7, ^(NSString *song) { return 0.0; }) isEqual:(@[@1, @1])] && !SGDJDrawn(@[], NO, 7, ^(NSString *song) { return 0.0; }).count, "too few songs all come");
+}
+
 int DJLearnChecks(void) {
     sZone = [NSTimeZone timeZoneWithName:@"UTC"];
     history();
@@ -651,5 +845,8 @@ int DJLearnChecks(void) {
     moment();
     singing();
     finds();
+    records();
+    asks();
+    odds();
     return sFailed;
 }
