@@ -35,6 +35,10 @@ NSDictionary<NSString *, NSDictionary *> *SGDJToldAlso(NSDictionary<NSString *, 
 @property (nonatomic) NSUInteger songs, skipped, saved;   // what it rests on: songs played and those of them skipped, and likes and playlist adds
 @end
 
+// How much each part counts in what a song is worth, beside its sound: the numbers of SGDJSong.h, whether the listener really likes the artist, and what the DJ is unsure about.
+// The harness sets others to compare them (replay.m); with 0 for all it picks like the DJ of 1.0.0-beta.30.
+typedef struct { double numbers, likes, unsure; } SGDJParts;
+extern SGDJParts SGDJCounts;
 enum { SGDJThoughtsMost = 30, SGDJTraitsMost = 6 };
 @interface SGDJTaste : NSObject
 // `forgot` has, by subject, the time until which nothing counts.
@@ -57,6 +61,12 @@ enum { SGDJThoughtsMost = 30, SGDJTraitsMost = 6 };
 // How much likelier a song with these traits is, as a power of two: 0 for one of which nothing is known. With `late` and at a late hour (SGDJMoment.h)
 // a calm song is a little likelier and a lively one less, until the listener's late plays say something else.
 - (double)leanTo:(NSArray<NSString *> *)traits late:(BOOL)late at:(double)now;
+// The same for a song with its numbers. A source is as much likelier as its songs are by this.
+- (double)leanToSong:(SGDJNote *)note late:(BOOL)late;
+// And what the DJ picks a source's songs by. It is not the chance that a song plays to its end (chanceOf:), or the DJ would play the same safe songs for ever: it adds whether the listener likes the
+// artist's songs (a like, a playlist, playing one again or by themselves later) for a song that the DJ did not play yet, and a little for artists and sounds that few songs told it about.
+// In a simulation (harness/vitrine-dj/replay.m), likes that counted for genres, for songs that had played or for whole sources too brought fewer skips, but also fewer genres and more songs again.
+- (double)worthOf:(SGDJNote *)note late:(BOOL)late;
 - (BOOL)leansAt:(double)now;   // whether it is for any, but for the hour
 // How much likelier the artist's radio is, 1 for one of whom nothing is known.
 - (double)drawTo:(NSString *)artist at:(double)now;

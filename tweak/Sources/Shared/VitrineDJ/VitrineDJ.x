@@ -348,6 +348,22 @@ static void findSources(void (^done)(void)) {
     });
 }
 
+static NSMutableDictionary<NSString *, SGDJSong *> *sSongs;   // what Spotify says of songs, as far as it was looked up in this launch
+
+// A song that `source` could bring, for what the DJ thinks of it.
+static SGDJNote *candidate(NSString *song, SGDJSource *source) {
+    SGDJNote *note = [SGDJNote new];
+    note.what = SGDJNotePlayed;
+    note.at = unixNow();
+    note.song = song;
+    note.facts = sSongs[song];
+    note.traits = note.facts.traits;
+    note.artist = note.facts.artists.firstObject;
+    note.source = source.uri;
+    note.kind = source.kind;
+    return note;
+}
+
 // How the DJ weighs its sources, kinds and playlists. Until 2026-12 a playlist had one number, up to 3 either way, which counts on a little.
 static NSDictionary<NSString *, NSNumber *> *weights(void) {
     NSMutableDictionary *weights = [NSMutableDictionary dictionaryWithDictionary:[SGDJTasteNow() weightsAt:unixNow()]];
@@ -356,12 +372,11 @@ static NSDictionary<NSString *, NSNumber *> *weights(void) {
     for (NSString *source in before) if (!own[@"told"][source] && !own[@"forgot"][source]) weights[source] = @([weights[source] doubleValue] + 0.3 * before[source].doubleValue);
     // And by how its songs sound, for those that were looked at.
     SGDJTaste *taste = SGDJTasteNow();
-    double at = unixNow();
     BOOL late = !SGDJWanted(sSources);   // the hour does not change what they asked for
-    for (SGDJSource *source in sKind ? @[] : sSources) if (source.traits.count) {   // not for a kind that was asked for
+    for (SGDJSource *source in sKind ? @[] : sSources) if (source.looked.count) {   // not for a kind that was asked for
         double lean = 0;
-        for (NSArray<NSString *> *song in source.traits) lean += [taste leanTo:song late:late at:at];
-        if (taste) weights[source.uri] = @([weights[source.uri] doubleValue] + MIN(1.6, MAX(-1.6, lean / source.traits.count)));
+        for (SGDJSong *song in source.looked) lean += [taste leanToSong:candidate(song.song, source) late:late];
+        if (taste) weights[source.uri] = @([weights[source.uri] doubleValue] + MIN(1.6, MAX(-1.6, lean / source.looked.count)));
     }
     double fitting = sKind ? 0 : SGDJFitting(sSources);
     if (fitting) for (SGDJSource *source in sSources) if (source.fits) weights[source.uri] = @([weights[source.uri] doubleValue] + fitting);
@@ -438,7 +453,6 @@ static NSArray<NSString *> *shown(NSArray<NSString *> *songs) {
     return hidden.count ? [songs filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"NOT SELF IN %@", hidden]] : songs;
 }
 
-static NSMutableDictionary<NSString *, SGDJSong *> *sSongs;   // what Spotify says of songs, as far as it was looked up in this launch
 
 // All that is asked of a song, for what the DJ learns of it.
 static NSArray<NSNumber *> *allKinds(void) { return @[@(SGMetadataTrack), @(SGDJMetadataTempo), @(SGDJMetadataWords)]; }
@@ -726,20 +740,6 @@ static void readForFinds(void) {
     for (SGDJSource *source in unreadFamiliar()) loadSongs(source, ^{});
 }
 
-// A song that `source` could bring, for what the DJ thinks of it.
-static SGDJNote *candidate(NSString *song, SGDJSource *source) {
-    SGDJNote *note = [SGDJNote new];
-    note.what = SGDJNotePlayed;
-    note.at = unixNow();
-    note.song = song;
-    note.facts = sSongs[song];
-    note.traits = note.facts.traits;
-    note.artist = note.facts.artists.firstObject;
-    note.source = source.uri;
-    note.kind = source.kind;
-    return note;
-}
-
 // What was thought of the songs when they were picked, beside the chances that they had: later, how they went says how good the guess was.
 static NSDictionary<NSString *, NSString *> *withGuesses(NSDictionary<NSString *, NSString *> *chances, NSArray<NSString *> *songs, SGDJSource *source) {
     SGDJTaste *taste = SGDJTasteNow();
@@ -749,7 +749,7 @@ static NSDictionary<NSString *, NSString *> *withGuesses(NSDictionary<NSString *
         SGDJOdds *odds = [SGDJOdds oddsOf:chances[song]] ?: [SGDJOdds new];
         SGDJNote *one = candidate(song, source);
         odds.ends = [taste chanceOf:one];
-        odds.worth = [taste leanTo:one.traits late:NO at:one.at];
+        odds.worth = [taste worthOf:one late:NO];
         all[song] = odds.text;
     }
     return all;
@@ -836,9 +836,9 @@ static void setFrom(SGDJSource *source, NSUInteger failures, SetDone done) {
             return;
         }
         NSArray<NSString *> *able = kept;
-        if (sounds.count) source.traits = [[sSongs objectsForKeys:[sounds.allKeys filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF != %@", find ?: @""]] notFoundMarker:[SGDJSong new]] valueForKey:@"traits"];
+        if (sounds.count) source.looked = [sSongs objectsForKeys:[sounds.allKeys filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF != %@", find ?: @""]] notFoundMarker:[SGDJSong new]];
         BOOL stays = first != nil && [kept.firstObject isEqualToString:first];
-        double (^lean)(NSString *) = ^double(NSString *song) { return leans ? [taste leanTo:sSongs[song].traits late:late at:unixNow()] : 0; };
+        double (^lean)(NSString *) = ^double(NSString *song) { return leans ? [taste worthOf:candidate(song, source) late:late] : 0; };
         if (leans) able = SGDJLeaned(able, stays, SGDJSetMost, lean, chance);
         // An album is not cut: what was taken off it would not come again.
         NSArray<NSString *> *set = (source.ordered ? able : SGDJSetOf(able, lengths, asked, chance)) ?: @[];
