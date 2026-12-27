@@ -9,6 +9,9 @@ static NSString *clean(NSString *text, NSString *marks) {
 }
 static NSString *bare(NSString *address, NSString *prefix) { return [address hasPrefix:prefix] ? [address substringFromIndex:prefix.length] : @""; }
 
+@interface SGDJSong ()
+@property (nonatomic, copy) NSString *more;   // fields of a newer version, kept as they are
+@end
 @implementation SGDJSong
 - (instancetype)init {
     if ((self = [super init])) _pitch = _popularity = _sung = -1;
@@ -90,7 +93,7 @@ static NSString *kindsOf(NSArray<SGPBField *> *word) {
     NSString *(^text)(NSString *) = ^(NSString *said) { return clean(said, @"\t\n\r"); };
     return [[@[text(_song), [NSString stringWithFormat:@"%.0f", _at], known(self.tempo, @"%.2f"), from0(_pitch), known(_mode, @"%.0f"), from0(self.key), text(_wordList), [artists componentsJoinedByString:@","],
                bare(_album, kAlbum), known(_albumType, @"%.0f"), text(_date), known(_length, @"%.1f"), from0(_popularity), _strong ? @"1" : @"", _lyrics ? @"1" : @"", text(_language), text(_version), text(_recording), from0(_sung)]
-             componentsJoinedByString:@"\t"] stringByAppendingString:@"\n"];
+             componentsJoinedByString:@"\t"] stringByAppendingFormat:@"%@\n", _more ?: @""];
 }
 
 + (instancetype)songOf:(NSString *)line {
@@ -126,6 +129,7 @@ static NSString *kindsOf(NSArray<SGPBField *> *word) {
     song.version = text(16);
     song.recording = text(17);
     song.sung = from0(18);
+    if (parts.count > 19) song.more = [@"\t" stringByAppendingString:[[parts subarrayWithRange:NSMakeRange(19, parts.count - 19)] componentsJoinedByString:@"\t"]];
     return song;
 }
 @end

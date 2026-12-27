@@ -239,6 +239,10 @@ static void learn(BOOL heard, double weight, NSArray<SGDJScore *> *scores, NSArr
 // Only the first thing written down of a song makes it a find.
 - (void)find:(SGDJNote *)note {
     if ([note.cut isEqualToString:SGDJCutClosed]) return;   // the rest of it can still play
+    if (note.what == SGDJNoteAutoplay && note.end != SGDJEndFinished) {   // the listener did not choose it and did not hear it out
+        [_met addObject:note.song];
+        return;
+    }
     BOOL known = !_finds[note.song] && [_met containsObject:note.song], plays = note.what == SGDJNotePlayed && !note.asked;
     BOOL new = note.kind == SGDJKindNew || note.kind == SGDJKindMix || note.kind == SGDJKindPopular || note.kind == SGDJKindRadio || note.kind == SGDJKindYear;
     // A song's radio starts with that song, which the listener knows. After a relaunch nothing says where a song of a search came from.

@@ -13,7 +13,7 @@ typedef NS_ENUM(unichar, SGDJNoteKind) {   // the letter in the file
     SGDJNoteQueued = 'q',     // the same of one that the listener queued while the DJ played
     SGDJNoteOwn = 'o',        // the same of one that the listener played, and the DJ had once
     SGDJNoteElse = 'e',       // and of any other that the listener played. Nothing is learned from it: in a simulation the guesses about the DJ's songs got worse (harness/vitrine-dj/replay.m)
-    SGDJNoteAutoplay = 'r',   // and of one that Spotify's Autoplay played, from which nothing is learned
+    SGDJNoteAutoplay = 'r',   // and of one that Spotify's Autoplay played, from which nothing is learned but that a good find was heard again
     SGDJNoteLiked = 'l',
     SGDJNoteUnliked = 'u',
     SGDJNoteHidden = 'h',

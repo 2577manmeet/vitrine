@@ -703,6 +703,7 @@ static void records(void) {
     NSString *folder = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString], *path = [folder stringByAppendingPathComponent:@"songs.tsv"];
     SGDJNotebook *history = [[SGDJNotebook alloc] initWithPath:[folder stringByAppendingPathComponent:@"h.tsv"]];
     SGDJSongbook *book = [[SGDJSongbook alloc] initWithPath:path];
+    CHECK([[SGDJSong songOf:[bare(song.line) stringByAppendingString:@"\tnewer\tstill"]].line isEqualToString:[bare(song.line) stringByAppendingString:@"\tnewer\tstill\n"]], "what a newer version wrote of a song stays");
     SGDJSong *later = factsOf(@"spotify:track:f", kStart + 9);
     later.popularity = 70;
     [book add:@[song, factsOf(@"spotify:track:g", kStart)]];
@@ -808,6 +809,20 @@ static void asks(void) {
     SGDJLearn(own());
     SGDJLearn(known);
     CHECK(!SGDJSongsToAsk(YES), "and not again within the hour");
+    signs(nil, NO);
+    signs(@"asks", YES);
+    asked = SGDJSongsToAsk(YES);
+    SGDJKeepSongs(asked, nil);
+    SGDJLearn(own());
+    NSArray *others = SGDJSongsToAsk(NO);
+    for (int i = 0; i < SGDJSongsWait && !others; i++) { SGDJLearn(own()); others = SGDJSongsToAsk(NO); }
+    CHECK(asked.count && others.count && ![[NSSet setWithArray:others] intersectsSet:[NSSet setWithArray:asked]], "an answer without any words is no answer, but the others have their turn first");
+    SGDJNote *half = own();
+    half.facts = factsOf(half.song, now);
+    half.facts.wordList = nil;
+    SGDJLearn(half);
+    for (int i = 0; i < SGDJSongsWait - 1; i++) SGDJLearn(own());
+    CHECK([SGDJSongsToAsk(NO) containsObject:half.song], "and a song that came without its words is asked for again");
     signs(@"other", YES);
     CHECK(!SGDJSongsToAsk(YES) && ![NSFileManager.defaultManager fileExistsAtPath:[folder stringByAppendingPathComponent:@"DJ-other-songs.tsv"]], "another account has no songs of it");
     signs(@"asks", YES);

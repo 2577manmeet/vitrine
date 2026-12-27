@@ -493,7 +493,7 @@ static void askHistory(BOOL set) {
         for (SGDJSong *song in found.allValues) whole |= song.wordList.length > 0;
         dispatch_async(dispatch_get_main_queue(), ^{
             SGLog(@"vitrine dj: asked what %lu songs of the history are, %lu known, status %ld", (unsigned long)songs.count, (unsigned long)found.count, (long)status);
-            if (status == 200 && whole && [account isEqualToString:SGDJAccount()]) SGDJKeepSongs(songs, found);
+            if (status == 200 && [account isEqualToString:SGDJAccount()]) SGDJKeepSongs(songs, whole ? found : nil);
         });
     });
 }
@@ -2008,7 +2008,7 @@ static void learn(SPTPlayerState *left, double position, double heardOf, SPTPlay
     NSString *artist = SGURIString(left.track.artistURI);
     BOOL blocked = SGSongBlocked(song) || [blockedArtists() containsObject:artist ?: @""];
     if (blocked || [song isEqualToString:sRefused]) cut = SGDJCutRefused;
-    if (end == SGDJEndFinished) cut = nil;
+    if (end == SGDJEndFinished && now) cut = nil;   // when Spotify closes, the rest of it can still play, and end it once
     if (cut) end = SGDJEndOther;
     NSInteger alone = sAlone;
     sAlone = end == SGDJEndFinished ? sAlone + 1 : 0;
@@ -2024,7 +2024,7 @@ static void learn(SPTPlayerState *left, double position, double heardOf, SPTPlay
         else if ([song isEqualToString:sHeard]) sHeard = nil;
     }
     // In a Jam others choose too. A song that stood there since the last launch was not played.
-    if (!ours && (inJam(left) || !play->sounded)) return;
+    if (inJam(left) || (!play->sounded && (!ours || cut))) return;
     SGDJNote *note = noteOf(ours ? SGDJNotePlayed : !own ? SGDJNoteAutoplay : isOurs(left) ? SGDJNoteQueued : [SGDJTasteNow() hasPlayed:song] ? SGDJNoteOwn : SGDJNoteElse, song, left.track);
     NSString *context = SGURIString(left.contextURI);
     note.zone = NSTimeZone.localTimeZone.secondsFromGMT / 60;
@@ -2238,6 +2238,9 @@ static void showVoice(void) {
     }
     _chosen = song;
     _chosenSince = now;
+}
+- (void)forgotAll {
+    for (SGDJSet *set in [sShow.sets arrayByAddingObjectsFromArray:sShow.next ? @[sShow.next] : @[]]) set.odds = nil;
 }
 - (void)terminate {
     if (sOn && sPlay) {
@@ -2621,5 +2624,6 @@ SGModSection *SGVitrineDJSettingsSection(void) {
     for (NSNotificationName name in @[UIApplicationWillTerminateNotification, SGWillRestartNotification]) {
         [NSNotificationCenter.defaultCenter addObserver:sDJ selector:@selector(terminate) name:name object:nil];
     }
+    [NSNotificationCenter.defaultCenter addObserver:sDJ selector:@selector(forgotAll) name:SGDJForgotAll object:nil];
     [NSNotificationCenter.defaultCenter addObserver:sDJ selector:@selector(active) name:UIApplicationDidBecomeActiveNotification object:nil];
 }
