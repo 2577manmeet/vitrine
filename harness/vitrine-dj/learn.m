@@ -679,13 +679,15 @@ static void records(void) {
     one.zone = -300; one.lasted = 95; one.list = @"playlist"; one.start = SGDJStartNext; one.states = @"sf"; one.ahead = 40; one.back = 12; one.again = 2;
     SGDJOdds *odds = [SGDJOdds new];
     odds.ofSource = 0.125; odds.ofSong = 0.3; odds.sources = 9; odds.songs = 50;
+    odds.ends = 0.625; odds.worth = -1.5;
     one.odds = odds;
+    one.cut = SGDJCutDevice;
     SGDJNote *back = [SGDJNote noteOf:bare(one.line)];
     CHECK(back.zone == -300 && back.lasted == 95 && [back.list isEqual:@"playlist"] && [back.start isEqual:@"n"] && [back.states isEqual:@"sf"] && back.ahead == 40 && back.back == 12 && back.again == 2 &&
-          back.odds.ofSource == 0.125 && back.odds.ofSong == 0.3 && back.odds.sources == 9 && back.odds.songs == 50, "a line has how the song was left and how likely it was picked");
+          back.odds.ofSource == 0.125 && back.odds.ofSong == 0.3 && back.odds.sources == 9 && back.odds.songs == 50 && back.odds.ends == 0.625 && back.odds.worth == -1.5 && [back.cut isEqual:@"d"], "a line has how the song was left and how likely it was picked");
     SGDJNote *before = [SGDJNote noteOf:old];
     CHECK(before.heard == 71 && !before.list && !before.odds && !before.lasted, "a line of an older version is read without that");
-    CHECK([[bare(one.line) componentsSeparatedByString:@"\t"] count] == 27 && [bare(one.line) hasPrefix:old], "and an older version finds its own fields where they were");
+    CHECK([[bare(one.line) componentsSeparatedByString:@"\t"] count] == 28 && [bare(one.line) hasPrefix:old], "and an older version finds its own fields where they were");
     CHECK([[SGDJNote noteOf:[bare(one.line) stringByAppendingString:@"\tnewer\t7"]].line isEqual:[bare(one.line) stringByAppendingString:@"\tnewer\t7\n"]], "what a newer version added stays when the file is written anew");
 
     SGDJSong *song = factsOf(@"spotify:track:f", kStart), *read = [SGDJSong songOf:bare(song.line)];
@@ -726,7 +728,45 @@ static void records(void) {
     [NSFileManager.defaultManager removeItemAtPath:folder error:nil];
     CHECK([SGDJListOf(@"spotify:user:someone:collection") isEqual:@"liked"] && [SGDJListOf(@"spotify:album:x") isEqual:@"album"] && [SGDJListOf(@"spotify:internal:vitrine-dj:1") isEqual:@"dj"] && [SGDJListOf(@"spotify:user:someone") isEqual:@"other"] && [SGDJListOf(nil) isEqual:@"other"],
           "where a song played from is a word, never a name");
-    CHECK([tasteOf(@[note(SGDJNoteAutoplay, kStart, @"a")]) drawTo:artist(@"a") at:kStart] == 1, "nothing is learned from what Autoplay plays");
+    for (NSNumber *what in @[@(SGDJNoteAutoplay), @(SGDJNoteElse)]) {
+        SGDJNote *find = played(kStart - kDay, @"a", 200), *heard = note((SGDJNoteKind)what.integerValue, kStart, @"a");
+        heard.end = SGDJEndFinished;
+        heard.song = find.song;
+        SGDJTaste *taste = tasteOf(@[find, heard]);
+        CHECK([taste drawTo:artist(@"a") at:kStart] < [tasteOf(@[find]) drawTo:artist(@"a") at:kStart - 1] && ![taste hasPlayed:@"spotify:track:none"] && !taste.finds.count && tasteOf(@[find]).finds.count == 1,
+              "%s is written down and moves no score, and a song of it is no find any more", what.integerValue == SGDJNoteElse ? "what the listener plays without the DJ" : "what Autoplay plays");
+    }
+}
+
+// The chance that a song plays to its end, against how many do.
+static void honest(void) {
+    printf("\nThe chance that a song plays to its end:\n");
+    srand48(9);
+    // One who leaves half of the songs, always late, which says little against each. The scores think well of them all.
+    NSMutableArray *notes = [NSMutableArray array];
+    for (int i = 0; i < 600; i++) [notes addObject:played(kStart - 600 * 300 + 300 * i, [NSString stringWithFormat:@"h%d", i % 40], drand48() < 0.5 ? 200 : 140)];
+    SGDJTaste *taste = tasteOf([notes subarrayWithRange:NSMakeRange(0, 300)]);
+    double said = 0, ended = 0;
+    for (NSUInteger i = 300; i < notes.count; i++) {
+        double chance = [taste chanceOf:notes[i]];
+        said += chance / 300;
+        ended += [(SGDJNote *)notes[i] end] == SGDJEndFinished ? 1 / 300.0 : 0;
+        [taste take:notes[i]];
+    }
+    CHECK(fabs(said - ended) < 0.05, "%.0f %% was said and %.0f %% did", 100 * said, 100 * ended);
+    SGDJNote *next = played(kStart, @"never", 0);
+    double once = [taste chanceOf:next];
+    CHECK(once == [taste chanceOf:next] && ![[taste valueForKey:@"_scores"] objectForKey:artist(@"never")] && [tasteOf(@[]) chanceOf:next] > 0.5, "asking changes nothing");
+    SGDJNote *off = played(kStart, @"h1", 60);
+    off.end = SGDJEndOther;
+    off.cut = SGDJCutClosed;
+    [taste take:off];
+    CHECK([taste chanceOf:next] == once, "a song that was cut off is neither");
+    SGDJNote *find = played(kStart - kDay, @"f", 100), *rest = played(kStart, @"f", 200);
+    find.end = SGDJEndOther;
+    find.cut = SGDJCutClosed;
+    rest.song = find.song;
+    CHECK(tasteOf(@[find, rest]).finds.count == 1, "a find that Spotify's closing cut in two is still one");
 }
 
 // What is asked of Spotify, and when.
@@ -739,7 +779,7 @@ static void asks(void) {
     CHECK(!SGDJSongsToAsk(YES), "none when nothing was played");
     int __block count = 0;
     SGDJNote *(^own)(void) = ^{
-        SGDJNote *one = note(SGDJNoteOwn, now + count++, @"o");
+        SGDJNote *one = note(SGDJNotePlayed, now + count++, @"o");
         one.end = SGDJEndFinished;
         return one;
     };
@@ -755,18 +795,14 @@ static void asks(void) {
     CHECK(asked.count == SGDJSongsWait && [asked[0] isEqual:newest.song] && !SGDJSongsToAsk(NO) && !SGDJSongsToAsk(YES), "%d at once, the newest first, and not again when that fails", SGDJSongsWait);
     NSMutableDictionary *found = [NSMutableDictionary dictionary];
     for (NSString *song in [asked subarrayWithRange:NSMakeRange(0, 5)]) found[song] = factsOf(song, now);
-    double plain = [SGDJTasteNow() leanTo:factsOf(@"x", 0).traits late:NO at:now + 100];
-    __block BOOL done = NO;
     SGDJKeepSongs(asked, found);
-    SGDJLearningBegin(^{ done = YES; });
-    while (!done) [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
-    printf("      the lean to their traits: %.2f before, %.2f after\n", plain, [SGDJTasteNow() leanTo:factsOf(@"x", 0).traits late:NO at:now + 100]);
     NSString *path = [folder stringByAppendingPathComponent:@"DJ-asks-songs.tsv"];
     SGDJLearningFlush();
     NSString *text = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
     CHECK([[text componentsSeparatedByString:@"\n"] count] == SGDJSongsWait + 2, "all are written, also those that Spotify does not know");
     signs(nil, NO);
     signs(@"asks", YES);
+    CHECK([SGDJTasteNow() leanTo:factsOf(@"x", 0).traits late:NO at:now + 100] > 0.1, "then what is known by now of songs that the DJ played before counts");
     SGDJLearn(own());
     CHECK([SGDJSongsToAsk(YES) count] == 1, "after a relaunch only what is new is asked, with the next set");
     SGDJLearn(own());
@@ -846,6 +882,7 @@ int DJLearnChecks(void) {
     singing();
     finds();
     records();
+    honest();
     asks();
     odds();
     return sFailed;

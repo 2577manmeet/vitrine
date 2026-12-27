@@ -6,7 +6,7 @@ static NSString *clean(NSString *text) {
 
 @implementation SGDJOdds
 - (id)copyWithZone:(NSZone *)zone { return self; }
-- (NSString *)text { return [NSString stringWithFormat:@"%.3g:%.3g:%ld:%ld", _ofSource, _ofSong, (long)_sources, (long)_songs]; }
+- (NSString *)text { return [NSString stringWithFormat:@"%.3g:%.3g:%ld:%ld:%.3f:%.2f", _ofSource, _ofSong, (long)_sources, (long)_songs, _ends, _worth]; }
 + (instancetype)oddsOf:(NSString *)text {
     NSArray<NSString *> *parts = [text componentsSeparatedByString:@":"];
     if (parts.count < 4) return nil;
@@ -15,6 +15,10 @@ static NSString *clean(NSString *text) {
     odds.ofSong = parts[1].doubleValue;
     odds.sources = parts[2].integerValue;
     odds.songs = parts[3].integerValue;
+    if (parts.count > 5) {
+        odds.ends = parts[4].doubleValue;
+        odds.worth = parts[5].doubleValue;
+    }
     return odds;
 }
 @end
@@ -31,7 +35,7 @@ static NSString *clean(NSString *text) {
     NSString *(^some)(double) = ^(double number) { return round(number) ? [NSString stringWithFormat:@"%.0f", number] : @""; };
     return [[[@[[NSString stringWithFormat:@"%C", _what], [NSString stringWithFormat:@"%.0f", _at], clean(_song), clean(_artist), clean(_artistName), clean(_source), clean(_sourceName),
                @(_kind), @(_place), [NSString stringWithFormat:@"%.0f", _heard], [NSString stringWithFormat:@"%.0f", _length], @(_end), @(_alone), @(_asked), clean(_output), clean(_context), clean([_traits componentsJoinedByString:@","]), clean(_title),
-               some(_zone), some(_lasted), clean(_list), clean(_start), clean(_states), some(_ahead), some(_back), some(_again), clean(_odds.text)] arrayByAddingObjectsFromArray:_more ?: @[]]
+               some(_zone), some(_lasted), clean(_list), clean(_start), clean(_states), some(_ahead), some(_back), some(_again), clean(_odds.text), clean(_cut)] arrayByAddingObjectsFromArray:_more ?: @[]]
              componentsJoinedByString:@"\t"] stringByAppendingString:@"\n"];
 }
 + (instancetype)noteOf:(NSString *)line {
@@ -67,7 +71,8 @@ static NSString *clean(NSString *text) {
         note.back = parts[24].doubleValue;
         note.again = parts[25].integerValue;
         note.odds = [SGDJOdds oddsOf:text(26)];
-        note->_more = parts.count > 27 ? [parts subarrayWithRange:NSMakeRange(27, parts.count - 27)] : nil;
+        if (parts.count > 27) note.cut = text(27);
+        note->_more = parts.count > 28 ? [parts subarrayWithRange:NSMakeRange(28, parts.count - 28)] : nil;
     }
     return note;
 }

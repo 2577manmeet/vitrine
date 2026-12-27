@@ -74,6 +74,7 @@ enum { kThoughtSongs = 5, kAlone = 3 };
 @implementation SGDJTaste {
     NSMutableDictionary<NSString *, NSNumber *> *_forgot;
     SGDJScore *_overall;
+    SGDJScore *_level, *_slope;   // from the sum of the scores to the chance that a song plays to its end. The scores count a quick or late skip for little, so by themselves they think too well of the songs
     NSMutableDictionary<NSString *, SGDJScore *> *_scores;   // by subject
     NSMutableDictionary<NSString *, SGDJNote *> *_hidden;      // by song
     NSMutableSet<NSString *> *_played;
@@ -90,6 +91,8 @@ enum { kThoughtSongs = 5, kAlone = 3 };
     _zone = NSTimeZone.localTimeZone;
     _forgot = [NSMutableDictionary dictionaryWithDictionary:forgot];
     _overall = [SGDJScore start:0.3 deviation:0.7 days:90];
+    _level = [SGDJScore start:0 deviation:0.7 days:90];
+    _slope = [SGDJScore start:1 deviation:0.3 days:90];
     _scores = [NSMutableDictionary dictionary];
     _hidden = [NSMutableDictionary dictionary];
     _played = [NSMutableSet set];
@@ -132,53 +135,78 @@ static NSArray<NSString *> *traitsAt(NSArray<NSString *> *traits, double at, NST
     return score;
 }
 
-- (NSArray<SGDJScore *> *)traitsOf:(SGDJNote *)note {
-    NSMutableArray<SGDJScore *> *traits = [NSMutableArray array];
-    for (NSString *trait in traitsAt(note.traits, note.at, _zone)) {
-        SGDJScore *score = SGDJIsTrait(trait) || isLate(trait) ? [self scoreOf:trait named:nil for:note] : nil;
-        if (score) [traits addObject:score];
-    }
-    return traits;
-}
-
 // The part that each of a song's traits has in what they say together, which is as much as one score says.
 static double partOf(NSUInteger traits) { return 1 / sqrt(MAX(1, traits)); }
 
+// What a song's traits are scored by, and how much each counts.
+- (void)traitsOf:(SGDJNote *)note each:(void (^)(NSString *subject, NSString *name, double part))use {
+    NSArray<NSString *> *traits = traitsAt(note.traits ?: note.facts.traits, note.at, _zone);
+    for (NSString *trait in traits) if (SGDJIsTrait(trait) || isLate(trait)) use(trait, nil, partOf(traits.count));
+    NSDictionary<NSString *, NSNumber *> *more = _tries ? _tries(note) : nil;
+    for (NSString *trait in more) use(trait, nil, more[trait].doubleValue);
+}
+// And all else that a song of the DJ's own rests on, but for the listener's own score.
+- (void)subjectsOf:(SGDJNote *)note each:(void (^)(NSString *subject, NSString *name, double part))use {
+    if (note.kind >= 0) use(SGDJKindSubject(note.kind), nil, 1);
+    if ([note.source hasPrefix:@"spotify:playlist:"]) use(note.source, note.sourceName, 1);
+    if (note.artist.length) use(note.artist, note.artistName, 1);
+    [self traitsOf:note each:use];
+}
+
+- (NSArray<SGDJScore *> *)traitsOf:(SGDJNote *)note parts:(NSMutableArray<NSNumber *> *)parts {
+    NSMutableArray<SGDJScore *> *scores = [NSMutableArray array];
+    [self traitsOf:note each:^(NSString *subject, NSString *name, double part) {
+        SGDJScore *score = [self scoreOf:subject named:name for:note];
+        if (!score) return;
+        [scores addObject:score];
+        [parts addObject:@(part)];
+    }];
+    return scores;
+}
+
+static double sumOf(NSArray<SGDJScore *> *scores, NSArray<NSNumber *> *parts) {
+    double sum = 0;
+    for (NSUInteger i = 0; i < scores.count; i++) sum += parts[i].doubleValue * scores[i]->mean;
+    return sum;
+}
+
 // A song was `heard` to its end or not, and counts by `weight`.
-static void learn(BOOL heard, double weight, NSArray<SGDJScore *> *scores, NSArray<SGDJScore *> *traits) {
-    double sum = 0, doubt = 0, part = partOf(traits.count);
-    for (SGDJScore *score in scores) {
-        sum += score->mean;
-        doubt += score->doubt;
-    }
-    for (SGDJScore *score in traits) {
-        sum += part * score->mean;
-        doubt += part * part * score->doubt;
-    }
-    double chance = 1 / (1 + exp(-sum)), q = weight * chance * (1 - chance);
-    for (SGDJScore *score in scores) {
-        score->mean += score->doubt * weight * (heard - chance) / (1 + q * doubt);
-        score->doubt -= score->doubt * score->doubt * q / (1 + q * doubt);
-    }
-    for (SGDJScore *score in traits) {
-        score->mean += part * score->doubt * weight * (heard - chance) / (1 + q * doubt);
-        score->doubt -= part * part * score->doubt * score->doubt * q / (1 + q * doubt);
+static void learn(BOOL heard, double weight, NSArray<SGDJScore *> *scores, NSArray<NSNumber *> *parts) {
+    double doubt = 0;
+    for (NSUInteger i = 0; i < scores.count; i++) doubt += parts[i].doubleValue * parts[i].doubleValue * scores[i]->doubt;
+    double chance = 1 / (1 + exp(-sumOf(scores, parts))), q = weight * chance * (1 - chance);
+    for (NSUInteger i = 0; i < scores.count; i++) {
+        double part = parts[i].doubleValue;
+        scores[i]->mean += part * scores[i]->doubt * weight * (heard - chance) / (1 + q * doubt);
+        scores[i]->doubt -= part * part * scores[i]->doubt * scores[i]->doubt * q / (1 + q * doubt);
     }
 }
 
+- (double)chanceOf:(SGDJNote *)note {
+    __block double sum = [_overall meanAt:note.at];
+    [self subjectsOf:note each:^(NSString *subject, NSString *name, double part) {
+        SGDJScore *score = self->_scores[subject];
+        sum += part * (score ? [score meanAt:note.at] : startOf(subject));
+    }];
+    return 1 / (1 + exp(-([_level meanAt:note.at] + sum * [_slope meanAt:note.at])));
+}
+
 - (void)learn:(BOOL)heard from:(SGDJNote *)note {
-    [_overall ageTo:note.at];
     double weight = heard ? 1 : SGDJSkipSays(note.heard, note.length);
+    [_overall ageTo:note.at];
+    NSMutableArray<NSNumber *> *parts = [NSMutableArray arrayWithObject:@1];
     NSMutableArray<SGDJScore *> *scores = [NSMutableArray arrayWithObject:_overall];
-    SGDJScore *kind = note.kind >= 0 ? [self scoreOf:SGDJKindSubject(note.kind) named:nil for:note] : nil;
-    SGDJScore *source = [note.source hasPrefix:@"spotify:playlist:"] ? [self scoreOf:note.source named:note.sourceName for:note] : nil;
-    SGDJScore *artist = [self scoreOf:note.artist named:note.artistName for:note];
-    if (kind) [scores addObject:kind];
-    if (source) [scores addObject:source];
-    if (artist) [scores addObject:artist];
-    NSArray<SGDJScore *> *traits = [self traitsOf:note];
-    learn(heard, weight, scores, traits);
-    for (SGDJScore *score in [scores arrayByAddingObjectsFromArray:traits]) {
+    [self subjectsOf:note each:^(NSString *subject, NSString *name, double part) {
+        SGDJScore *score = [self scoreOf:subject named:name for:note];
+        if (!score) return;
+        [scores addObject:score];
+        [parts addObject:@(part)];
+    }];
+    [_level ageTo:note.at];
+    [_slope ageTo:note.at];
+    learn(heard, 1, @[_level, _slope], @[@1, @(sumOf(scores, parts))]);
+    learn(heard, weight, scores, parts);
+    for (SGDJScore *score in scores) {
         score->songs++;
         score->skipped += weight > 0.1 && !heard;
     }
@@ -189,25 +217,28 @@ static void learn(BOOL heard, double weight, NSArray<SGDJScore *> *scores, NSArr
 - (void)chosen:(SGDJNote *)note {
     if (note.end != SGDJEndFinished || note.alone >= kAlone) return;
     SGDJScore *artist = [self scoreOf:note.artist named:note.artistName for:note];
-    NSArray<SGDJScore *> *scores = artist ? @[artist] : @[], *traits = [self traitsOf:note];
-    learn(YES, 0.5, scores, traits);
-    for (SGDJScore *score in [scores arrayByAddingObjectsFromArray:traits]) score->songs++;
+    NSMutableArray<NSNumber *> *parts = [NSMutableArray arrayWithArray:artist ? @[@1] : @[]];
+    NSArray<SGDJScore *> *scores = [artist ? @[artist] : @[] arrayByAddingObjectsFromArray:[self traitsOf:note parts:parts]];
+    learn(YES, 0.5, scores, parts);
+    for (SGDJScore *score in scores) score->songs++;
 }
 
 - (void)save:(SGDJNote *)note up:(BOOL)up counts:(BOOL)counts {
     SGDJScore *artist = [self scoreOf:note.artist named:note.artistName for:note];
-    NSArray<SGDJScore *> *traits = [self traitsOf:note];
+    NSMutableArray<NSNumber *> *parts = [NSMutableArray array];
+    NSArray<SGDJScore *> *traits = [self traitsOf:note parts:parts];
     void (^move)(SGDJScore *, double) = ^(SGDJScore *score, double by) {
         double mean = score->mean;
         score->mean = up ? MAX(mean, MIN(kSavedMost, mean + by)) : MIN(mean, MAX(-kSavedMost, mean - by));
         if (counts) score->saved = MAX(0, score->saved + (up ? 1 : -1));
     };
     if (artist) move(artist, artist->doubt);
-    for (SGDJScore *score in traits) move(score, score->doubt / traits.count);
+    for (NSUInteger i = 0; i < traits.count; i++) move(traits[i], traits[i]->doubt * parts[i].doubleValue * parts[i].doubleValue);
 }
 
 // Only the first thing written down of a song makes it a find.
 - (void)find:(SGDJNote *)note {
+    if ([note.cut isEqualToString:SGDJCutClosed]) return;   // the rest of it can still play
     BOOL known = !_finds[note.song] && [_met containsObject:note.song], plays = note.what == SGDJNotePlayed && !note.asked;
     BOOL new = note.kind == SGDJKindNew || note.kind == SGDJKindMix || note.kind == SGDJKindPopular || note.kind == SGDJKindRadio || note.kind == SGDJKindYear;
     // A song's radio starts with that song, which the listener knows. After a relaunch nothing says where a song of a search came from.
@@ -257,7 +288,7 @@ static void learn(BOOL heard, double weight, NSArray<SGDJScore *> *scores, NSArr
         case SGDJNoteOwn: [self chosen:note]; return;
         case SGDJNotePlayed: break;
         case SGDJNoteRemoved: return;   // tidying up a playlist
-        default: return;                // of a newer version
+        default: return;                // only written down, or of a newer version
     }
     [_played addObject:note.song];
     BOOL quick = note.end == SGDJEndSkipped && note.heard < SGDJQuick && !note.asked;

@@ -726,6 +726,35 @@ static void readForFinds(void) {
     for (SGDJSource *source in unreadFamiliar()) loadSongs(source, ^{});
 }
 
+// A song that `source` could bring, for what the DJ thinks of it.
+static SGDJNote *candidate(NSString *song, SGDJSource *source) {
+    SGDJNote *note = [SGDJNote new];
+    note.what = SGDJNotePlayed;
+    note.at = unixNow();
+    note.song = song;
+    note.facts = sSongs[song];
+    note.traits = note.facts.traits;
+    note.artist = note.facts.artists.firstObject;
+    note.source = source.uri;
+    note.kind = source.kind;
+    return note;
+}
+
+// What was thought of the songs when they were picked, beside the chances that they had: later, how they went says how good the guess was.
+static NSDictionary<NSString *, NSString *> *withGuesses(NSDictionary<NSString *, NSString *> *chances, NSArray<NSString *> *songs, SGDJSource *source) {
+    SGDJTaste *taste = SGDJTasteNow();
+    if (!taste) return chances;
+    NSMutableDictionary<NSString *, NSString *> *all = [NSMutableDictionary dictionary];
+    for (NSString *song in songs) {
+        SGDJOdds *odds = [SGDJOdds oddsOf:chances[song]] ?: [SGDJOdds new];
+        SGDJNote *one = candidate(song, source);
+        odds.ends = [taste chanceOf:one];
+        odds.worth = [taste leanTo:one.traits late:NO at:one.at];
+        all[song] = odds.text;
+    }
+    return all;
+}
+
 // How likely the songs of `set` were, by address: which source had the turn, whether a song was `looked` at, and whether it was then drawn from `kept`.
 static NSDictionary<NSString *, NSString *> *oddsOf(SGDJSource *source, NSArray<NSString *> *kept, NSArray<NSString *> *set, BOOL stays, NSString *find, double looked, double (^lean)(NSString *song)) {
     NSArray<NSNumber *> *drawn = SGDJDrawn(kept, stays, set.count, lean);
@@ -807,7 +836,7 @@ static void setFrom(SGDJSource *source, NSUInteger failures, SetDone done) {
             return;
         }
         NSArray<NSString *> *able = kept;
-        if (sounds.count) source.traits = [[sSongs objectsForKeys:[sounds.allKeys filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF != %@", find ?: @""]] notFoundMarker:SGDJSong.new] valueForKey:@"traits"];
+        if (sounds.count) source.traits = [[sSongs objectsForKeys:[sounds.allKeys filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF != %@", find ?: @""]] notFoundMarker:[SGDJSong new]] valueForKey:@"traits"];
         BOOL stays = first != nil && [kept.firstObject isEqualToString:first];
         double (^lean)(NSString *) = ^double(NSString *song) { return leans ? [taste leanTo:sSongs[song].traits late:late at:unixNow()] : 0; };
         if (leans) able = SGDJLeaned(able, stays, SGDJSetMost, lean, chance);
@@ -1888,6 +1917,7 @@ static SGDJNote *noteOf(SGDJNoteKind what, NSString *song, SPTPlayerTrack *track
     double since, ahead, back;   // when it began, in Unix seconds, and how far the listener moved in it
     NSInteger again;             // times it started over
     BOOL sounded;                // or it only stood there since the last launch
+    BOOL elsewhere;              // it began on another device
 }
 @property (nonatomic, copy) NSString *start;   // SGDJStart
 @end
@@ -1900,6 +1930,14 @@ static void heardFirst(SPTPlayerState *now) {
     if (sPlay->sounded || !sounds(now)) return;
     sPlay->sounded = YES;
     if (!sPlay.start) sPlay->since = unixNow();   // the first one since the launch can have stood there for long
+}
+
+static SGDJPlay *newPlay(NSString *start) {
+    SGDJPlay *play = [SGDJPlay new];
+    play->since = unixNow();
+    play->elsewhere = SGPlaysElsewhere();
+    play.start = start;
+    return play;
 }
 
 // Another report of the same song: whether the listener moved in it, or it began again.
@@ -1944,15 +1982,24 @@ static NSMutableSet<NSString *> *sPassed;   // the uids of the session's songs t
 static BOOL sameContext(SPTPlayerState *left, SPTPlayerState *now) { return [SGURIString(left.contextURI) isEqualToString:SGURIString(now.contextURI)]; }
 static BOOL goesBack(SPTPlayerState *left, SPTPlayerState *now) { return now.track.UID && sameContext(left, now) && ([sPassed containsObject:now.track.UID] || [sRefusal isBack:now.track.UID]); }
 
-// The player went on from one song to another, whoever chose them.
+// Why a song that did not play to its end says nothing against it, nil when the listener skipped it.
+static NSString *cutOf(SPTPlayerState *left, SPTPlayerState *now, SGDJPlay *play) {
+    enum { kStood = 30 * 60 };   // seconds that it was paused: they had stopped listening
+    if (!now) return SGDJCutClosed;
+    if (goesBack(left, now)) return SGDJCutBack;
+    if (!sameContext(left, now)) return SGDJCutOther;
+    if (play->elsewhere != SGPlaysElsewhere()) return SGDJCutDevice;
+    return left.isPaused && [NSDate.date timeIntervalSinceDate:left.timestamp] > kStood ? SGDJCutPaused : nil;
+}
+
+// The player went on from one song to another, whoever chose them, or Spotify closes, without a `now`.
 static void learn(SPTPlayerState *left, double position, double heardOf, SPTPlayerState *now) {
     BOOL same = sameContext(left, now);
     if (!same || !sPassed) sPassed = [NSMutableSet set];
     if (left.track.UID) [sPassed addObject:left.track.UID];
     SGDJPlay *play = sPlay;
-    sPlay = [SGDJPlay new];
-    sPlay->since = unixNow();
-    sPlay.start = goesBack(left, now) ? SGDJStartBack : SGDJEndAt(position, left.duration) == SGDJEndFinished ? SGDJStartItself : same ? SGDJStartNext : SGDJStartChosen;
+    NSString *cut = cutOf(left, now, play);
+    sPlay = newPlay(goesBack(left, now) ? SGDJStartBack : SGDJEndAt(position, left.duration) == SGDJEndFinished ? SGDJStartItself : same ? SGDJStartNext : SGDJStartChosen);
     if (sShow.unheard) return;   // Spotify did not play it
     NSString *song = SGURIString(left.track.URI);
     if (![song hasPrefix:@"spotify:track:"]) return;
@@ -1960,7 +2007,9 @@ static void learn(SPTPlayerState *left, double position, double heardOf, SPTPlay
     SGDJEnd end = SGDJEndAt(heard, length);
     NSString *artist = SGURIString(left.track.artistURI);
     BOOL blocked = SGSongBlocked(song) || [blockedArtists() containsObject:artist ?: @""];
-    if (end == SGDJEndSkipped && (!same || blocked || goesBack(left, now) || [song isEqualToString:sRefused])) end = SGDJEndOther;
+    if (blocked || [song isEqualToString:sRefused]) cut = SGDJCutRefused;
+    if (end == SGDJEndFinished) cut = nil;
+    if (cut) end = SGDJEndOther;
     NSInteger alone = sAlone;
     sAlone = end == SGDJEndFinished ? sAlone + 1 : 0;
     BOOL ours = [left.track.UID hasPrefix:SGDJMark], own = !SGDJIsAutoplay((id<SGDJQueued>)left.track);
@@ -1976,7 +2025,7 @@ static void learn(SPTPlayerState *left, double position, double heardOf, SPTPlay
     }
     // In a Jam others choose too. A song that stood there since the last launch was not played.
     if (!ours && (inJam(left) || !play->sounded)) return;
-    SGDJNote *note = noteOf(ours ? SGDJNotePlayed : !own ? SGDJNoteAutoplay : isOurs(left) ? SGDJNoteQueued : SGDJNoteOwn, song, left.track);
+    SGDJNote *note = noteOf(ours ? SGDJNotePlayed : !own ? SGDJNoteAutoplay : isOurs(left) ? SGDJNoteQueued : [SGDJTasteNow() hasPlayed:song] ? SGDJNoteOwn : SGDJNoteElse, song, left.track);
     NSString *context = SGURIString(left.contextURI);
     note.zone = NSTimeZone.localTimeZone.secondsFromGMT / 60;
     note.lasted = note.at - play->since;
@@ -1992,6 +2041,7 @@ static void learn(SPTPlayerState *left, double position, double heardOf, SPTPlay
     note.heard = length > 0 ? MIN(heardOf, length) : heardOf;
     note.length = length;
     note.end = end;
+    note.cut = cut;
     if (ours) {
         SGDJSet *set = setOf(song);
         if (!set) return;   // another device's session: nothing says whether the song was asked for
@@ -2008,7 +2058,7 @@ static void learn(SPTPlayerState *left, double position, double heardOf, SPTPlay
         note.odds = [SGDJOdds oddsOf:set.odds[song]];
     }
     SGDJLearn(note);
-    askHistory(NO);
+    if (now) askHistory(NO);
 }
 
 // What the listener saved, one after another: a like and the unlike after it are learned in that order, however long Spotify takes to say what the song is.
@@ -2190,6 +2240,10 @@ static void showVoice(void) {
     _chosenSince = now;
 }
 - (void)terminate {
+    if (sOn && sPlay) {
+        double position = sOn.position;
+        learn(sOn, position, [sShow heard:position], nil);
+    }
     [self chose:nil];
     [SGListeningChosenLog() flush];   // the process exits when this returns
     SGDJLearningFlush();
@@ -2213,10 +2267,7 @@ static void showVoice(void) {
     // Read once, and before the new song's: at another speed than 1x the mod counts the position itself, and starts over for each other song that is read (SpeedPitch.x).
     double position = on.position, heard = [sShow heard:position];
     sOn = state;
-    if (!on || !sPlay) {
-        sPlay = [SGDJPlay new];
-        sPlay->since = unixNow();
-    }
+    if (!on || !sPlay) sPlay = newPlay(nil);
     if (on && on.isPaused != state.isPaused) sAlone = 0;
     sPlaying = isOurs(state) ? state : nil;
     NSString *song = SGURIString(state.track.URI);
@@ -2301,7 +2352,7 @@ static void showVoice(void) {
         set.find = !set.asked && source.kind == SGDJKindFamiliar && [sBrought containsObject:songs[0]];
         set.reason = set.find ? @"Songs you've heard before" : SGDJReason(source, set.asked, names);
         set.names = names;
-        set.odds = source.odds;
+        set.odds = withGuesses(source.odds, songs, source);
         source.odds = nil;
         done(set);
         if (set.asked || set.plain || !SGHidden(SGKeyVitrineDJSinging)) return;

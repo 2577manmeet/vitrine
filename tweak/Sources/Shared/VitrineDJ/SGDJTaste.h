@@ -41,6 +41,10 @@ enum { SGDJThoughtsMost = 30, SGDJTraitsMost = 6 };
 - (instancetype)initWithTold:(NSDictionary<NSString *, NSDictionary *> *)told forgot:(NSDictionary<NSString *, NSNumber *> *)forgot;
 @property (nonatomic, strong) NSTimeZone *zone;   // which hours are late, the phone's own unless set
 - (void)take:(SGDJNote *)note;   // in the order of their times
+- (double)scoreFor:(NSString *)subject at:(double)now;
+- (double)chanceOf:(SGDJNote *)note;   // that a song the DJ picked plays to its end: of songs that get 0.7, 7 in 10 do. Changes nothing
+// Only the harness sets this, to try a feature on a history before the DJ goes by it (harness/vitrine-dj/replay.m): more traits of a song, each with how strongly it has it.
+@property (nonatomic, copy) NSDictionary<NSString *, NSNumber *> *(^tries)(SGDJNote *note);
 @property (nonatomic, copy) NSDictionary<NSString *, NSDictionary *> *told;
 - (void)forget:(NSString *)subject at:(double)now;
 // What SGDJNextSource takes: by a playlist's address how much likelier it is, and by a kind's subject the chance that the kind keeps its turn.

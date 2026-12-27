@@ -180,7 +180,6 @@ NSArray<NSString *> *SGDJSongsToAsk(BOOL set) {
 
 void SGDJKeepSongs(NSArray<NSString *> *asked, NSDictionary<NSString *, SGDJSong *> *songs) {
     if (!SGEnabled(SGKeyVitrineDJLearns)) return;
-    BOOL some = NO;
     for (NSString *one in asked) {
         if (![sLacks containsObject:one]) continue;   // all was forgotten meanwhile
         SGDJSong *song = songs[one];
@@ -192,9 +191,8 @@ void SGDJKeepSongs(NSArray<NSString *> *asked, NSDictionary<NSString *, SGDJSong
         [sUnwritten addObject:song];
         sSaid[one] = @(song.at);
         [sLacks removeObject:one];
-        some = YES;
     }
-    if (some) readHistory();   // which writes them first
+    writeSongs();
 }
 
 void SGDJTell(NSString *subject, NSString *name, SGDJWord word) {

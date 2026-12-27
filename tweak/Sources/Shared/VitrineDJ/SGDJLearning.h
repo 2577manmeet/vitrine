@@ -19,7 +19,7 @@ void SGDJLearn(SGDJNote *note);
 enum { SGDJSongsWait = 20, SGDJSongsAtOnce = 50 };
 // The songs to ask for now, the newest first, and nil mostly: once SGDJSongsWait more were written down without it, and when a `set` is picked, once an hour at most. None while nothing is learned.
 NSArray<NSString *> *SGDJSongsToAsk(BOOL set);
-// Spotify answered for the songs `asked`, and these are what it knows. They are learned with the songs that were written down before.
+// Spotify answered for the songs `asked`, and these are what it knows. What they say of songs that the DJ played counts from the next launch.
 void SGDJKeepSongs(NSArray<NSString *> *asked, NSDictionary<NSString *, SGDJSong *> *songs);
 NSDictionary<NSString *, NSDictionary *> *SGDJTold(void);   // as SGDJToldAlso has it
 void SGDJTell(NSString *subject, NSString *name, SGDJWord word);

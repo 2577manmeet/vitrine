@@ -11,8 +11,9 @@
 typedef NS_ENUM(unichar, SGDJNoteKind) {   // the letter in the file
     SGDJNotePlayed = 'p',     // the DJ's song ended or was left
     SGDJNoteQueued = 'q',     // the same of one that the listener queued while the DJ played
-    SGDJNoteOwn = 'o',        // the same of one that the listener played. In lines from before 2026-12-26 only of songs that the DJ had played once
-    SGDJNoteAutoplay = 'r',   // the same of one that Spotify's Autoplay played. Nothing is learned from it
+    SGDJNoteOwn = 'o',        // the same of one that the listener played, and the DJ had once
+    SGDJNoteElse = 'e',       // and of any other that the listener played. Nothing is learned from it: in a simulation the guesses about the DJ's songs got worse (harness/vitrine-dj/replay.m)
+    SGDJNoteAutoplay = 'r',   // and of one that Spotify's Autoplay played, from which nothing is learned
     SGDJNoteLiked = 'l',
     SGDJNoteUnliked = 'u',
     SGDJNoteHidden = 'h',
@@ -28,6 +29,8 @@ typedef NS_ENUM(NSInteger, SGDJEnd) {   // the number in the file
 };
 
 static NSString *const SGDJStartItself = @"i", *const SGDJStartNext = @"n", *const SGDJStartBack = @"b", *const SGDJStartChosen = @"c";   // after the end of the one before, after a skip, with Back, and from another list
+// Neither to the end nor skipped, so nothing is learned from it: with Back, by other music, as Spotify closed, on the way to another device, after a long pause, and by the X or a blocked artist.
+static NSString *const SGDJCutBack = @"b", *const SGDJCutOther = @"o", *const SGDJCutClosed = @"c", *const SGDJCutDevice = @"d", *const SGDJCutPaused = @"p", *const SGDJCutRefused = @"x";
 static NSString *const SGDJStateShuffle = @"s", *const SGDJStateRepeats = @"r", *const SGDJStateRepeatsOne = @"1", *const SGDJStateTimer = @"t",   // a sleep timer ran
     *const SGDJStateNoSkip = @"n",      // Spotify allowed no skip, so an end says less
     *const SGDJStateFront = @"f",       // Spotify was on the screen
@@ -37,7 +40,8 @@ static NSString *const SGDJStateShuffle = @"s", *const SGDJStateRepeats = @"r", 
 @interface SGDJOdds : NSObject <NSCopying>
 @property (nonatomic) double ofSource, ofSong;         // the chance that the set came from its source, and that the song came into the set from that. Close, not exact (SGDJSets.h). 0 when not known
 @property (nonatomic) NSInteger sources, songs;        // how many there were to choose from
-@property (nonatomic, readonly) NSString *text;        // of all four, for the file and for the sets that are kept
+@property (nonatomic) double ends, worth;              // what the DJ thought then: the chance that the song plays to its end, and how much likelier it made the song, as a power of two
+@property (nonatomic, readonly) NSString *text;        // of all of them, for the file and for the sets that are kept
 + (instancetype)oddsOf:(NSString *)text;
 @end
 
@@ -66,6 +70,7 @@ static NSString *const SGDJStateShuffle = @"s", *const SGDJStateRepeats = @"r", 
 @property (nonatomic) double ahead, back;              // seconds that the listener moved ahead and back in it
 @property (nonatomic) NSInteger again;                 // times it started over: by Back, or on repeat
 @property (nonatomic, copy) SGDJOdds *odds;            // of the DJ's songs, nil when chance had no part or that is not known
+@property (nonatomic, copy) NSString *cut;             // why it was cut off, when that was no skip: SGDJCut's. `end` is SGDJEndOther then
 @property (nonatomic, strong) SGDJSong *facts;         // what Spotify says of the song, nil when that is not known. Not in the line: it is in SGDJSongbook
 @property (nonatomic, readonly) NSString *line;        // with its newline
 + (instancetype)noteOf:(NSString *)line;               // nil for a line that is none
