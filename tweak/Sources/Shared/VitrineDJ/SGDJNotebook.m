@@ -6,7 +6,10 @@ static NSString *clean(NSString *text) {
 
 @implementation SGDJOdds
 - (id)copyWithZone:(NSZone *)zone { return self; }
-- (NSString *)text { return [NSString stringWithFormat:@"%.3g:%.3g:%ld:%ld:%.3f:%.2f:%ld:%d", _ofSource, _ofSong, (long)_sources, (long)_songs, _ends, _worth, (long)_rules, _known]; }
+- (NSString *)text {
+    NSString *text = [NSString stringWithFormat:@"%.3g:%.3g:%ld:%ld:%.3f:%.2f", _ofSource, _ofSong, (long)_sources, (long)_songs, _ends, _worth];
+    return _rules ? [text stringByAppendingFormat:@":%ld:%d", (long)_rules, _known] : text;   // an old line stays as it was
+}
 + (instancetype)oddsOf:(NSString *)text {
     NSArray<NSString *> *parts = [text componentsSeparatedByString:@":"];
     if (parts.count < 4) return nil;
@@ -169,9 +172,8 @@ static BOOL cut(NSMutableArray<SGDJNote *> *notes) {
     NSIndexSet *(^old)(BOOL (^)(SGDJNote *)) = ^(BOOL (^is)(SGDJNote *)) {
         return [notes indexesOfObjectsAtIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, notes.count - SGDJNotesMost)] options:0 passingTest:^BOOL(SGDJNote *note, NSUInteger i, BOOL *stop) { return is(note); }];
     };
-    NSUInteger over = old(^BOOL(SGDJNote *note) { return !hides(note); }).count;
     NSIndexSet *others = [notes indexesOfObjectsPassingTest:^BOOL(SGDJNote *note, NSUInteger i, BOOL *stop) { return isOther(note); }];
-    __block NSUInteger go = others.count > SGDJOthersMost ? MIN(over, others.count - SGDJOthersMost) : 0;
+    __block NSUInteger go = others.count > SGDJOthersMost ? MIN(notes.count - SGDJNotesMost, others.count - SGDJOthersMost) : 0;
     [notes removeObjectsAtIndexes:[others indexesPassingTest:^BOOL(NSUInteger i, BOOL *stop) { return go && go--; }]];
     if (notes.count > SGDJNotesMost) {
         NSUInteger hidden = old(^(SGDJNote *note) { return hides(note); }).count;

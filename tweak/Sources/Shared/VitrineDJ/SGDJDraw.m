@@ -26,11 +26,12 @@
     NSMutableDictionary<NSString *, NSString *> *all = [NSMutableDictionary dictionary];
     for (NSString *song in set) {
         BOOL opens = self.stays && [song isEqualToString:_first];
+        double lets = (_lets[song] ?: @1).doubleValue;
         SGDJOdds *odds = [SGDJOdds new];
         if (_byChance && !(opens && _find)) {
             odds.ofSource = _source.chance;
             odds.sources = (NSInteger)_source.rivals;
-            odds.ofSong = opens ? 1 : looked * (_lets[song] ?: @1).doubleValue * drawn[[_kept indexOfObject:song]].doubleValue;
+            odds.ofSong = opens ? lets : looked * lets * drawn[[_kept indexOfObject:song]].doubleValue;
             odds.songs = (NSInteger)_source.pool;
         }
         odds.ends = [_taste chanceOf:SGDJCandidate(song, _facts[song], _source, _at)];

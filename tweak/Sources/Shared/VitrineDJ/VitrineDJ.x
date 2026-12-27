@@ -561,7 +561,7 @@ static void lookUp(NSArray<NSString *> *songs, NSString *leftOut, BOOL asked, BO
             NSMutableSet<NSString *> *never = [NSMutableSet set], *mostly = [NSMutableSet set];   // artists, each asked about once
             for (NSString *artist in [NSSet setWithArray:artists.allValues]) if ([taste leavesOut:artist at:at random:chance]) [[taste neverPlays:artist] ? never : asked ? nil : mostly addObject:artist];
             NSMutableDictionary<NSString *, NSNumber *> *lets = [NSMutableDictionary dictionary];
-            for (NSString *song in taste ? artists : nil) {
+            for (NSString *song in taste ? kept : nil) {   // not those that are out for another reason
                 double in = [taste letsIn:artists[song] at:at];
                 if (in > 0 && in < 1) lets[song] = @(in);
             }
@@ -2240,6 +2240,7 @@ static void showVoice(void) {
 - (void)playerStateDidReport:(SPTPlayerState *)state {
     if ([SGURIString(sOn.track.URI) isEqualToString:SGURIString(state.track.URI)]) {
         if (sPlay) follows(sOn, state);
+        if (sOn.isPaused != state.isPaused) sAlone = 0;   // the change that follows comes with the same state
         sOn = state;
         [sShow reports:nowOf(state)];   // not of a new song, whose position would be read before the old one's (below)
         prepare(state);   // Spotify can name autoplay's songs late
@@ -2257,7 +2258,6 @@ static void showVoice(void) {
     sOn = state;
     if (!on || !sPlay) sPlay = newPlay(nil);
     sPlay->spoke = sShow.spoke;   // of the song before, until the show hears of this one
-    if (on && on.isPaused != state.isPaused) sAlone = 0;
     sPlaying = isOurs(state) ? state : nil;
     NSString *song = SGURIString(state.track.URI);
     [self chose:[state.track.UID hasPrefix:SGDJMark] && !([sNamed containsObject:song] && [sFrom[song] isEqualToString:kRequest]) ? song : nil];

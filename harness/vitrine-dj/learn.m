@@ -214,9 +214,13 @@ static void rooms(void) {
     [twice addObject:skip];
     SGDJTaste *taste = tasteOf(twice);
     CHECK([taste drawTo:artist(@"x110000") at:kStart] > 1, "the next songs in a row are judged by themselves");
-    NSMutableArray *skips = [NSMutableArray array];
-    for (SGDJNote *one in then(12, skip)) { one.artist = artist(@"one"); [skips addObject:one]; }
-    CHECK([tasteOf([skips subarrayWithRange:NSMakeRange(0, 12)]) drawTo:artist(@"one") at:kStart] > 1 && [tasteOf(skips) drawTo:artist(@"one") at:kStart] < [tasteOf(@[skips[0], skips[1], skips[2], skips[3], skips[4]]) drawTo:artist(@"one") at:kStart] + 1, "they count in the order in which they played");
+    NSArray<SGDJNote *> *waited = then(12, skip), *touched = then(12, skip);
+    for (SGDJNote *one in touched) one.alone = 0;
+    SGDJNote *next = played(kStart + 200, @"x11", 200);
+    CHECK([tasteOf(waited) chanceOf:next] == [tasteOf(touched) chanceOf:next] && [tasteOf(waited) chanceOf:next] != [tasteOf([[waited subarrayWithRange:NSMakeRange(0, 3)] arrayByAddingObject:skip]) chanceOf:next], "they count as if each had been touched, and before the skip");
+    SGDJNote *rests = played(kStart + 2 * 3600, @"x12", 200);
+    rests.lasted = 2 * 3600;
+    CHECK(taught(then(12, rests)) == 13, "a pause of two hours does not make them wait in vain");
 }
 
 static void hollow(void) {
@@ -258,6 +262,15 @@ static void others(void) {
     CHECK([much isEqual:(@[@6000, @14000, @YES])], "%ld of 6000 songs of the DJ's stay when 19000 others came after them", [much[0] integerValue]);
     CHECK([half isEqual:(@[@15000, @5000, @YES])], "of 16000 the newest stay, with %ld of the others", [half[1] integerValue]);
     CHECK([few isEqual:(@[@3000, @16000, @YES])], "and a file that is not too long keeps all");
+    NSMutableString *mixed = [NSMutableString string];   // with old hidden songs too
+    for (int i = 0; i < 95; i++) [mixed appendString:played(kStart - 2000 + i, @"a", 200).line];
+    for (int i = 0; i < 5; i++) [mixed appendString:note(SGDJNoteHidden, kStart - 1000 + i, @"h").line];
+    for (int i = 0; i < 20000; i++) [mixed appendString:i % 2 ? played(kStart + i, @"a", 200).line : note(SGDJNoteElse, kStart + i, @"b").line];
+    [mixed writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    SGDJNotebook *history = [[SGDJNotebook alloc] initWithPath:path];
+    NSArray<SGDJNote *> *left = answer(history);
+    NSUInteger ours = [left filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"what == %d", SGDJNotePlayed]].count;
+    CHECK(left.count == SGDJNotesMost && ours == 10095 && tasteOf(left).hidden.count == 5, "none of the DJ's goes while there are many others, also with hidden songs among the oldest");
     [NSFileManager.defaultManager removeItemAtPath:path.stringByDeletingLastPathComponent error:nil];
 }
 
@@ -1056,11 +1069,15 @@ static void choices(void) {
     CHECK(fabs(chance(odds, songs[6]) / chance(odds, songs[4]) - 0.25) < 0.01, "a song of an artist who comes one time in four has a quarter of the chance of one like it (%.3f, %.3f)", chance(odds, songs[6]), chance(odds, songs[4]));
     CHECK(fabs(worth(plain, songs[4]) - worth(plain, songs[7])) < 0.01 && worth(hour, songs[4]) - worth(hour, songs[7]) > 0.6 && chance(hour, songs[4]) > chance(plain, songs[4]) && chance(hour, songs[7]) < chance(plain, songs[7]),
           "late in the evening what the hour adds is in the worth that is written down, as in the draw (a calm song %.2f, a lively one %.2f)", worth(hour, songs[4]), worth(hour, songs[7]));
+    SGDJDraw *radio = drawing(taste, kStart);
+    radio.first = songs[6];
+    radio.kept = [@[songs[6]] arrayByAddingObjectsFromArray:[draw.kept filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF != %@", songs[6]]]];
+    CHECK(chance([radio oddsOf:@[songs[6]]], songs[6]) == 0.25, "so has the song that starts its own radio");
     SGDJDraw *even = drawing(taste, kStart);
     even.weighs = NO;
     CHECK(worth([even oddsOf:even.kept], songs[4]) == 0 && [[even take:SGDJSetMost random:never] isEqual:even.kept], "nothing is worth more when the songs were not weighed");
     SGDJOdds *known = [SGDJOdds oddsOf:odds[songs[4]]], *unknown = [SGDJOdds oddsOf:odds[songs[13]]], *old = [SGDJOdds oddsOf:@"0.125:0.3:9:50:0.625:-1.50"];
-    CHECK(known.rules == SGDJRules && known.known && unknown.rules == SGDJRules && !unknown.known && !old.rules && old.ofSong == 0.3, "the version of the rules is with it, and whether the song was known");
+    CHECK(known.rules == SGDJRules && known.known && unknown.rules == SGDJRules && !unknown.known && !old.rules && old.ofSong == 0.3 && [old.text isEqual:@"0.125:0.3:9:50:0.625:-1.50"], "the version of the rules is with it, and whether the song was known");
     // How often each song comes, against the chance that is written down.
     double off = 0;
     NSCountedSet *came = [NSCountedSet set];
