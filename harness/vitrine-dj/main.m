@@ -213,6 +213,7 @@ int main(int argc, const char **argv) {
             return DJWays(atoi(argv[2]), atoi(argv[3]), ways);
         }
         if (argc > 3 && !strcmp(argv[1], "own")) return DJOwnPlays(atoi(argv[2]), atoi(argv[3]));
+        if (argc > 3 && !strcmp(argv[1], "rooms")) return DJRooms(atoi(argv[2]), atoi(argv[3]));
         if (argc > 4 && !strcmp(argv[1], "listener")) {   // a history of one who cares about a feature, to try "replay" on
             DJWriteListener(@(argv[2]), @(argv[3]), atoi(argv[4]));
             return 0;

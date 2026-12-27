@@ -31,6 +31,7 @@
 #import "Shared/SpotifyMetadata/SpotifyMetadata.h"
 #import "Shared/SpotifyPrefs/SpotifyPrefs.h"
 #import "PlayerQueue.h"
+#import "SGDJDraw.h"
 #import "SGDJOrder.h"
 #import "SGDJMatches.h"
 #import "SGDJMessages.h"
@@ -107,6 +108,7 @@ static SGDJChoice *sChoice;                           // what the request was un
 static BOOL sGoesOn;                                  // a set of what was asked for was picked
 static NSMutableSet<NSString *> *sGiven;              // the songs of its sets
 static NSString *sTitle, *sDetail;                    // what was understood of a request, for the banner when it plays
+static double sForgot;                                // when everything was last forgotten: what was picked before is not written down after it
 static NSString *sHeard;                              // the last song of an ordinary set that played to its end, this session
 static SGDJSource *sRadio;                            // the radio made from it, from another familiar song or from an artist
 static NSMutableDictionary<NSString *, NSString *> *sNames, *sBy;   // of songs and artists, by address; and the name of a song's artist
@@ -348,22 +350,6 @@ static void findSources(void (^done)(void)) {
     });
 }
 
-static NSMutableDictionary<NSString *, SGDJSong *> *sSongs;   // what Spotify says of songs, as far as it was looked up in this launch
-
-// A song that `source` could bring, for what the DJ thinks of it.
-static SGDJNote *candidate(NSString *song, SGDJSource *source) {
-    SGDJNote *note = [SGDJNote new];
-    note.what = SGDJNotePlayed;
-    note.at = unixNow();
-    note.song = song;
-    note.facts = sSongs[song];
-    note.traits = note.facts.traits;
-    note.artist = note.facts.artists.firstObject;
-    note.source = source.uri;
-    note.kind = source.kind;
-    return note;
-}
-
 // How the DJ weighs its sources, kinds and playlists. Until 2026-12 a playlist had one number, up to 3 either way, which counts on a little.
 static NSDictionary<NSString *, NSNumber *> *weights(void) {
     NSMutableDictionary *weights = [NSMutableDictionary dictionaryWithDictionary:[SGDJTasteNow() weightsAt:unixNow()]];
@@ -372,10 +358,11 @@ static NSDictionary<NSString *, NSNumber *> *weights(void) {
     for (NSString *source in before) if (!own[@"told"][source] && !own[@"forgot"][source]) weights[source] = @([weights[source] doubleValue] + 0.3 * before[source].doubleValue);
     // And by how its songs sound, for those that were looked at.
     SGDJTaste *taste = SGDJTasteNow();
+    double at = unixNow();
     BOOL late = !SGDJWanted(sSources);   // the hour does not change what they asked for
     for (SGDJSource *source in sKind ? @[] : sSources) if (source.looked.count) {   // not for a kind that was asked for
         double lean = 0;
-        for (SGDJSong *song in source.looked) lean += [taste leanToSong:candidate(song.song, source) late:late];
+        for (SGDJSong *song in source.looked) lean += [taste leanToSong:SGDJCandidate(song.song, song, source, at) late:late];
         if (taste) weights[source.uri] = @([weights[source.uri] doubleValue] + MIN(1.6, MAX(-1.6, lean / source.looked.count)));
     }
     double fitting = sKind ? 0 : SGDJFitting(sSources);
@@ -453,6 +440,7 @@ static NSArray<NSString *> *shown(NSArray<NSString *> *songs) {
     return hidden.count ? [songs filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"NOT SELF IN %@", hidden]] : songs;
 }
 
+static NSMutableDictionary<NSString *, SGDJSong *> *sSongs;   // what Spotify says of songs, as far as it was looked up in this launch
 
 // All that is asked of a song, for what the DJ learns of it.
 static NSArray<NSNumber *> *allKinds(void) { return @[@(SGMetadataTrack), @(SGDJMetadataTempo), @(SGDJMetadataWords)]; }
@@ -515,8 +503,8 @@ static void askHistory(BOOL set) {
 // `songs` but the blocked ones and those of the artist the user does not want, nil when the artists of the latter could not be read, and
 // the seconds of each as far as known. Artists that they told the DJ to leave out stay out as well, but for songs `asked` for by
 // name, and so do those they mostly skip, in a set that nobody asked for and as long as enough songs are left.
-// What was asked for is not taken apart: when most of it is by an artist who was left out, it was for them. One request, with the names that the voice says and, for a set that nobody asked for, how the songs sound. It is not made when nothing needs it.
-static void lookUp(NSArray<NSString *> *songs, NSString *leftOut, BOOL asked, BOOL order, void (^done)(NSArray<NSString *> *songs, NSDictionary<NSString *, NSNumber *> *lengths, NSDictionary<NSString *, SGDJSong *> *sounds)) {
+// What was asked for is not taken apart: when most of it is by an artist who was left out, it was for them. One request, with the names that the voice says and, for a set that nobody asked for, how the songs sound. It is not made when nothing needs it. `lets` is SGDJDraw's.
+static void lookUp(NSArray<NSString *> *songs, NSString *leftOut, BOOL asked, BOOL order, void (^done)(NSArray<NSString *> *songs, NSDictionary<NSString *, NSNumber *> *lengths, NSDictionary<NSString *, SGDJSong *> *sounds, NSDictionary<NSString *, NSNumber *> *lets)) {
     NSString *name = SGLyricsFoldedText(leftOut);
     NSSet<NSString *> *blocked = blockedArtists();
     BOOL featured = SGFlag(SGKeyArtistBlockFeatured, NO);
@@ -527,19 +515,19 @@ static void lookUp(NSArray<NSString *> *songs, NSString *leftOut, BOOL asked, BO
     BOOL strict = name.length || taste.neverPlaysAny;
     BOOL leans = order && !asked && [SGDJTasteNow() leansAt:at];
     if (!songs.count || (!name.length && !blocked && !taste && !leans && SGDJVoiceSilence())) {
-        done(songs, @{}, nil);
+        done(songs, @{}, nil, nil);
         return;
     }
     __block BOOL over = NO;
-    void (^once)(NSArray *, NSDictionary *, NSDictionary *) = ^(NSArray *kept, NSDictionary *lengths, NSDictionary *sounds) {
+    void (^once)(NSArray *, NSDictionary *, NSDictionary *, NSDictionary *) = ^(NSArray *kept, NSDictionary *lengths, NSDictionary *sounds, NSDictionary *lets) {
         if (over) return;
         over = YES;
-        done(kept, lengths, sounds);
+        done(kept, lengths, sounds, lets);
     };
     // A set can start without the lengths, but not with an unwanted artist. A blocked one is skipped when it plays.
     // Only for how its songs sound it waits less.
     double wait = !blocked && !taste && SGDJVoiceSilence() ? 0.5 : 2;
-    if (!strict) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ once(songs, @{}, nil); });
+    if (!strict) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ once(songs, @{}, nil, nil); });
     SGSpotifyMetadata(SGMetadataRequest(songs, order ? allKinds() : @[@(SGMetadataTrack)]), ^(NSData *data, NSInteger status, NSError *error) {
         NSMutableDictionary<NSString *, SGDJSong *> *sounds = [NSMutableDictionary dictionary];
         NSMutableSet<NSString *> *wanted = [NSMutableSet set], *skipped = [NSMutableSet set];
@@ -572,13 +560,19 @@ static void lookUp(NSArray<NSString *> *songs, NSString *leftOut, BOOL asked, BO
             keepSongs(sounds);
             NSMutableSet<NSString *> *never = [NSMutableSet set], *mostly = [NSMutableSet set];   // artists, each asked about once
             for (NSString *artist in [NSSet setWithArray:artists.allValues]) if ([taste leavesOut:artist at:at random:chance]) [[taste neverPlays:artist] ? never : asked ? nil : mostly addObject:artist];
+            NSMutableDictionary<NSString *, NSNumber *> *lets = [NSMutableDictionary dictionary];
+            for (NSString *song in taste ? artists : nil) {
+                double in = [taste letsIn:artists[song] at:at];
+                if (in > 0 && in < 1) lets[song] = @(in);
+            }
             NSArray *(^without)(NSArray *, NSSet *) = ^(NSArray *all, NSSet *some) {
                 return [all filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSString *song, NSDictionary *bindings) { return (asked && [sNamed containsObject:song]) || ![some containsObject:artists[song] ?: @""]; }]];
             };
             NSArray *allowed = never.count ? without(kept, never) : kept;
             if (asked && allowed.count < MIN((NSUInteger)SGDJSetMinimum, kept.count)) allowed = kept;
             NSArray *liked = mostly.count ? without(allowed, mostly) : allowed;
-            once(liked.count >= SGDJSetMinimum ? liked : allowed, lengths, sounds);
+            BOOL enough = liked.count >= SGDJSetMinimum;   // else those they mostly skip come too, whatever chance said
+            once(enough ? liked : allowed, lengths, sounds, enough ? lets : nil);
         });
     });
 }
@@ -740,36 +734,17 @@ static void readForFinds(void) {
     for (SGDJSource *source in unreadFamiliar()) loadSongs(source, ^{});
 }
 
-// What was thought of the songs when they were picked, beside the chances that they had: later, how they went says how good the guess was.
-static NSDictionary<NSString *, NSString *> *withGuesses(NSDictionary<NSString *, NSString *> *chances, NSArray<NSString *> *songs, SGDJSource *source) {
-    SGDJTaste *taste = SGDJTasteNow();
-    if (!taste) return chances;
-    NSMutableDictionary<NSString *, NSString *> *all = [NSMutableDictionary dictionary];
-    for (NSString *song in songs) {
-        SGDJOdds *odds = [SGDJOdds oddsOf:chances[song]] ?: [SGDJOdds new];
-        SGDJNote *one = candidate(song, source);
-        odds.ends = [taste chanceOf:one];
-        odds.worth = [taste worthOf:one late:NO];
-        all[song] = odds.text;
-    }
-    return all;
-}
-
-// How likely the songs of `set` were, by address: which source had the turn, whether a song was `looked` at, and whether it was then drawn from `kept`.
-static NSDictionary<NSString *, NSString *> *oddsOf(SGDJSource *source, NSArray<NSString *> *kept, NSArray<NSString *> *set, BOOL stays, NSString *find, double looked, double (^lean)(NSString *song)) {
-    NSArray<NSNumber *> *drawn = SGDJDrawn(kept, stays, set.count, lean);
-    NSMutableDictionary<NSString *, NSString *> *all = [NSMutableDictionary dictionary];
-    for (NSString *song in set) {
-        if ([song isEqualToString:find]) continue;   // it comes back by a rule of its own
-        NSUInteger at = [kept indexOfObject:song];
-        SGDJOdds *odds = [SGDJOdds new];
-        odds.ofSource = source.chance;
-        odds.sources = (NSInteger)source.rivals;
-        odds.ofSong = (stays && !at ? 1 : MIN(1, looked)) * drawn[at].doubleValue;
-        odds.songs = (NSInteger)source.pool;
-        all[song] = odds.text;
-    }
-    return all;
+// What decides on the set that `source` brings, of the `songs` that were looked at and those that were `kept`.
+static SGDJDraw *drawOf(SGDJSource *source, NSArray<NSString *> *songs, NSArray<NSString *> *kept, NSDictionary<NSString *, NSNumber *> *lets) {
+    SGDJDraw *draw = [SGDJDraw new];
+    draw.source = source;
+    draw.songs = songs;
+    draw.kept = kept;
+    draw.lets = lets;
+    draw.facts = sSongs;
+    draw.taste = SGDJTasteNow();
+    draw.at = unixNow();
+    return draw;
 }
 
 // A set from `source`, or from the next one when it has too few songs left or did not load.
@@ -827,7 +802,7 @@ static void setFrom(SGDJSource *source, NSUInteger failures, SetDone done) {
         songs = [@[find] arrayByAddingObjectsFromArray:songs];   // none of a familiar source (findToBring)
     }
     NSUInteger pick = sPicks;
-    lookUp(songs, sWithout, asked, !source.ordered, ^(NSArray<NSString *> *kept, NSDictionary<NSString *, NSNumber *> *lengths, NSDictionary<NSString *, SGDJSong *> *sounds) {
+    lookUp(songs, sWithout, asked, !source.ordered, ^(NSArray<NSString *> *kept, NSDictionary<NSString *, NSNumber *> *lengths, NSDictionary<NSString *, SGDJSong *> *sounds, NSDictionary<NSString *, NSNumber *> *lets) {
         if (pick != sPicks) return;
         if (!kept) {   // Spotify did not say whose songs they are: none of them plays, and all can play later
             if (source.ordered) source.tracks = [songs arrayByAddingObjectsFromArray:source.tracks];
@@ -835,14 +810,18 @@ static void setFrom(SGDJSource *source, NSUInteger failures, SetDone done) {
             nextSet(failures + 1, done);
             return;
         }
-        NSArray<NSString *> *able = kept;
         if (sounds.count) source.looked = [sSongs objectsForKeys:[sounds.allKeys filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF != %@", find ?: @""]] notFoundMarker:[SGDJSong new]];
-        BOOL stays = first != nil && [kept.firstObject isEqualToString:first];
-        double (^lean)(NSString *) = ^double(NSString *song) { return leans ? [taste worthOf:candidate(song, source) late:late] : 0; };
-        if (leans) able = SGDJLeaned(able, stays, SGDJSetMost, lean, chance);
+        SGDJDraw *draw = drawOf(source, songs, kept, lets);
+        draw.first = first;
+        draw.find = find != nil;
+        draw.byChance = !asked && source.pool;
+        draw.weighs = leans;
+        draw.late = late;
+        NSArray<NSString *> *able = [draw take:SGDJSetMost random:chance];
         // An album is not cut: what was taken off it would not come again.
         NSArray<NSString *> *set = (source.ordered ? able : SGDJSetOf(able, lengths, asked, chance)) ?: @[];
-        source.odds = asked || !source.pool ? nil : oddsOf(source, kept, set, stays, find, (songs.count - (first != nil)) / (double)source.pool, lean);
+        source.odds = [draw oddsOf:set];
+        source.choice = [draw noteOf:set];
         // A request starts with what fits it best, and a song's radio with that song.
         if (!source.ordered) set = SGDJInOrder(set, sounds, source == sRequest || first);
         if (find) {
@@ -925,12 +904,14 @@ static void tasters(SetDone done) {
             [songs addObject:song];
         }
         NSUInteger pick = sPicks;
-        lookUp(songs, sWithout, NO, NO, ^(NSArray<NSString *> *kept, NSDictionary<NSString *, NSNumber *> *lengths, NSDictionary<NSString *, SGDJSong *> *sounds) {
+        lookUp(songs, sWithout, NO, NO, ^(NSArray<NSString *> *kept, NSDictionary<NSString *, NSNumber *> *lengths, NSDictionary<NSString *, SGDJSong *> *sounds, NSDictionary<NSString *, NSNumber *> *lets) {
             if (pick != sPicks) return;
             if (kept.count < SGDJSetMinimum) { done(nil, nil); return; }
             remember([SGDJKept()[@"recent"] ?: @[] arrayByAddingObjectsFromArray:kept]);
             SGLog(@"vitrine dj: %lu songs from as many sources", (unsigned long)kept.count);
-            done(kept, [SGDJSource source:SGDJTasters kind:SGDJKindMix]);
+            SGDJSource *mixed = [SGDJSource source:SGDJTasters kind:SGDJKindMix];
+            mixed.odds = [drawOf(mixed, songs, kept, nil) oddsOf:kept];
+            done(kept, mixed);
         });
     }));
 }
@@ -1570,7 +1551,7 @@ static void queueChoice(SGDJChoice *choice, NSString *without, NSString *said, N
         NSArray<NSString *> *all = SGDJTurns(lists);
         if (choice.heard == SGDJHeardLiked) all = SGDJSpread(all, 50);   // they are all looked up below
         BOOL named = choice.first || choice.heard == SGDJHeardAlbum;
-        lookUp(named ? all : [shown(all) filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF != %@", playing]], without, YES, NO, ^(NSArray<NSString *> *kept, NSDictionary *lengths, NSDictionary *sounds) {
+        lookUp(named ? all : [shown(all) filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF != %@", playing]], without, YES, NO, ^(NSArray<NSString *> *kept, NSDictionary *lengths, NSDictionary *sounds, NSDictionary<NSString *, NSNumber *> *lets) {
             if (gone(account)) return;
             NSArray<NSString *> *songs = SGDJSongsToQueue(choice, kept ?: @[], SGDJKept()[@"recent"] ?: @[]);
             if (songs.count) addToQueue(songs, choice.name, account);
@@ -1595,7 +1576,7 @@ static void queueKind(NSNumber *kind, NSString *without, NSUInteger failures, NS
             NSSet *out = [[NSSet setWithArray:SGDJKept()[@"recent"] ?: @[]] setByAddingObjectsFromSet:SGDJTasteNow().hidden ?: NSSet.set];
             NSArray<NSString *> *songs = SGDJPickSongs(source, out, SGDJQueuedMost, chance);
             if (source.tracks && !songs.count) source.spent = YES;
-            lookUp(songs, without, NO, NO, ^(NSArray<NSString *> *kept, NSDictionary *lengths, NSDictionary *sounds) {
+            lookUp(songs, without, NO, NO, ^(NSArray<NSString *> *kept, NSDictionary *lengths, NSDictionary *sounds, NSDictionary<NSString *, NSNumber *> *lets) {
                 if (kept.count) addToQueue(kept, nil, account);
                 else queueKind(kind, without, failures + 1, account);
             });
@@ -1918,6 +1899,7 @@ static SGDJNote *noteOf(SGDJNoteKind what, NSString *song, SPTPlayerTrack *track
     NSInteger again;             // times it started over
     BOOL sounded;                // or it only stood there since the last launch
     BOOL elsewhere;              // it began on another device
+    BOOL spoke;                  // the DJ said something over it or before it
 }
 @property (nonatomic, copy) NSString *start;   // SGDJStart
 @end
@@ -1954,7 +1936,7 @@ static void follows(SPTPlayerState *before, SPTPlayerState *now) {
 }
 
 // SGDJState's letters.
-static NSString *statesOf(SPTPlayerState *state) {
+static NSString *statesOf(SPTPlayerState *state, SGDJPlay *play) {
     NSMutableString *all = [NSMutableString string];
     if (state.options.shufflingContext) [all appendString:SGDJStateShuffle];
     if (state.options.repeatingContext) [all appendString:SGDJStateRepeats];
@@ -1963,6 +1945,7 @@ static NSString *statesOf(SPTPlayerState *state) {
     if (state.restrictions.disallowSkippingToNextTrack) [all appendString:SGDJStateNoSkip];
     if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive) [all appendString:SGDJStateFront];
     if (SGPlayerSpeed() != 1) [all appendString:SGDJStateSpeed];
+    if (play->spoke) [all appendString:SGDJStateSpoken];
     return all;
 }
 
@@ -2011,7 +1994,7 @@ static void learn(SPTPlayerState *left, double position, double heardOf, SPTPlay
     if (end == SGDJEndFinished && now) cut = nil;   // when Spotify closes, the rest of it can still play, and end it once
     if (cut) end = SGDJEndOther;
     NSInteger alone = sAlone;
-    sAlone = end == SGDJEndFinished ? sAlone + 1 : 0;
+    if (!blocked) sAlone = end == SGDJEndFinished ? sAlone + 1 : 0;   // a blocked song is skipped by itself, with nobody there
     BOOL ours = [left.track.UID hasPrefix:SGDJMark], own = !SGDJIsAutoplay((id<SGDJQueued>)left.track);
     if (isOurs(left) && isOurs(now) && !ours && own && end == SGDJEndFinished) grow(song, left.track.trackTitle, SGDJCauseQueued);
     if (nightEnds()) return;
@@ -2032,7 +2015,7 @@ static void learn(SPTPlayerState *left, double position, double heardOf, SPTPlay
     note.list = SGDJListOf(context);
     if (!ours && [context hasPrefix:@"spotify:playlist:"]) note.context = context;
     note.start = play.start;
-    note.states = statesOf(left);
+    note.states = statesOf(left, play);
     note.ahead = play->ahead;
     note.back = play->back;
     note.again = play->again;
@@ -2241,10 +2224,12 @@ static void showVoice(void) {
 }
 - (void)forgotAll {
     for (SGDJSet *set in [sShow.sets arrayByAddingObjectsFromArray:sShow.next ? @[sShow.next] : @[]]) set.odds = nil;
+    sForgot = unixNow();
 }
 - (void)terminate {
     if (sOn && sPlay) {
         double position = sOn.position;
+        sPlay->spoke = sShow.spoke;
         learn(sOn, position, [sShow heard:position], nil);
     }
     [self chose:nil];
@@ -2271,6 +2256,7 @@ static void showVoice(void) {
     double position = on.position, heard = [sShow heard:position];
     sOn = state;
     if (!on || !sPlay) sPlay = newPlay(nil);
+    sPlay->spoke = sShow.spoke;   // of the song before, until the show hears of this one
     if (on && on.isPaused != state.isPaused) sAlone = 0;
     sPlaying = isOurs(state) ? state : nil;
     NSString *song = SGURIString(state.track.URI);
@@ -2355,8 +2341,10 @@ static void showVoice(void) {
         set.find = !set.asked && source.kind == SGDJKindFamiliar && [sBrought containsObject:songs[0]];
         set.reason = set.find ? @"Songs you've heard before" : SGDJReason(source, set.asked, names);
         set.names = names;
-        set.odds = withGuesses(source.odds, songs, source);
+        set.odds = source.odds;
+        set.choice = source.choice;
         source.odds = nil;
+        source.choice = nil;
         done(set);
         if (set.asked || set.plain || !SGHidden(SGKeyVitrineDJSinging)) return;
         // Read when each song begins, so nothing waits for it.
@@ -2380,6 +2368,8 @@ static void showVoice(void) {
     if (!again) {
         set.began = unixNow();
         if (set.source == sGrows) sGrows = nil;
+        if (set.choice.at > sForgot && [set.account isEqualToString:SGDJAccount()] && SGDJLearnsNow() && !inJam(sOn)) SGDJLearn(set.choice);
+        set.choice = nil;
         SGDJKeep(@{@"said": SGDJSaidOfSet(SGDJKept()[@"said"], set.lines)});
     }
     SGDJKeep(@{@"sets": SGDJKeptOf(sets), @"request": requestNow(again ? sShow.next : nil) ?: NSNull.null});

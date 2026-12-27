@@ -10,6 +10,8 @@ enum { SGDJQuick = 15 };   // seconds: a song skipped sooner was skipped quickly
 double SGDJSkipSays(double heard, double length);
 // How a song of `length` that was left at `heard` ended, when it ended by itself or the listener went on to the next one.
 SGDJEnd SGDJEndAt(double heard, double length);
+// Whether the listener let the song play to its end. Not when they moved to its last seconds, nor while Spotify allowed no skip: then its end says nothing.
+BOOL SGDJHeardOut(SGDJNote *note);
 // Whether the quick skips at these times, oldest first, are a search for something else: the last 3 within 20 s, or the last 5 within 30 s.
 BOOL SGDJSearches(NSArray<NSNumber *> *skips);
 
@@ -35,10 +37,13 @@ NSDictionary<NSString *, NSDictionary *> *SGDJToldAlso(NSDictionary<NSString *, 
 @property (nonatomic) NSUInteger songs, skipped, saved;   // what it rests on: songs played and those of them skipped, and likes and playlist adds
 @end
 
-// How much each part counts in what a song is worth, beside its sound: the numbers of SGDJSong.h, whether the listener really likes the artist, and what the DJ is unsure about.
+// How much each part counts in what a song is worth, beside its sound: the numbers of SGDJSong.h, how often the artist's songs are finished, whether the listener really likes the artist, and what the DJ is unsure about.
 // The harness sets others to compare them (replay.m); with 0 for all it picks like the DJ of 1.0.0-beta.30.
-typedef struct { double numbers, likes, unsure; } SGDJParts;
+typedef struct { double numbers, artist, likes, unsure; } SGDJParts;
 extern SGDJParts SGDJCounts;
+// A song that `source` could bring, for what the DJ thinks of it.
+SGDJNote *SGDJCandidate(NSString *song, SGDJSong *facts, SGDJSource *source, double at);
+
 enum { SGDJThoughtsMost = 30, SGDJTraitsMost = 6 };
 @interface SGDJTaste : NSObject
 // `forgot` has, by subject, the time until which nothing counts.
@@ -55,6 +60,7 @@ enum { SGDJThoughtsMost = 30, SGDJTraitsMost = 6 };
 - (NSDictionary<NSString *, NSNumber *> *)weightsAt:(double)now;
 // Whether songs by the artist stay out of a set: always when the listener said so, and 3 times in 4 when most of them were skipped.
 - (BOOL)leavesOut:(NSString *)artist at:(double)now random:(double (^)(void))random;
+- (double)letsIn:(NSString *)artist at:(double)now;   // how likely it is that they do not: 0, 0.25 or 1
 - (BOOL)neverPlays:(NSString *)artist;   // the listener said so
 @property (nonatomic, readonly) BOOL neverPlaysAny;
 - (BOOL)leavesOutAnyAt:(double)now;
@@ -63,7 +69,7 @@ enum { SGDJThoughtsMost = 30, SGDJTraitsMost = 6 };
 - (double)leanTo:(NSArray<NSString *> *)traits late:(BOOL)late at:(double)now;
 // The same for a song with its numbers. A source is as much likelier as its songs are by this.
 - (double)leanToSong:(SGDJNote *)note late:(BOOL)late;
-// And what the DJ picks a source's songs by. It is not the chance that a song plays to its end (chanceOf:), or the DJ would play the same safe songs for ever: it adds whether the listener likes the
+// And what the DJ picks a source's songs by. It is not the chance that a song plays to its end (chanceOf:), or the DJ would play the same safe songs for ever: it adds how often the artist's songs are finished, whether the listener likes the
 // artist's songs (a like, a playlist, playing one again or by themselves later) for a song that the DJ did not play yet, and a little for artists and sounds that few songs told it about.
 // In a simulation (harness/vitrine-dj/replay.m), likes that counted for genres, for songs that had played or for whole sources too brought fewer skips, but also fewer genres and more songs again.
 - (double)worthOf:(SGDJNote *)note late:(BOOL)late;

@@ -69,7 +69,15 @@ static void add(Score *score, double chance, BOOL ended) {
     score->ended[at] += ended;
     score->said[at] += chance;
 }
-static BOOL judged(SGDJNote *note) { return note.what == SGDJNotePlayed && !note.asked && note.alone < 3 && (note.end == SGDJEndFinished || note.end == SGDJEndSkipped); }
+static BOOL judged(SGDJNote *note, NSHashTable<SGDJNote *> *counts) { return note.what == SGDJNotePlayed && !note.asked && (note.end == SGDJEndSkipped || (note.end == SGDJEndFinished && [counts containsObject:note])); }
+// The songs that the DJ learns from, now or once the listener touches something: of the others nobody knows whether they were heard.
+static NSHashTable<SGDJNote *> *countsIn(NSArray<SGDJNote *> *notes) {
+    NSHashTable<SGDJNote *> *all = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
+    SGDJTaste *taste = [[SGDJTaste alloc] initWithTold:nil forgot:nil];
+    taste.tries = ^(SGDJNote *note) { [all addObject:note]; return @{}; };
+    for (SGDJNote *note in notes) [taste take:note];
+    return all;
+}
 static BOOL isPlay(SGDJNote *note) { return note.what == SGDJNotePlayed || note.what == SGDJNoteOwn || note.what == SGDJNoteQueued || note.what == SGDJNoteAutoplay; }
 
 // The song that was before each, by the time of its note.
@@ -92,8 +100,9 @@ static NSArray<NSNumber *> *replay(NSArray<SGDJNote *> *notes, NSArray<NSString 
         return all;
     };
     NSMutableArray<NSNumber *> *losses = [NSMutableArray array];
+    NSHashTable<SGDJNote *> *counts = countsIn(notes);
     for (SGDJNote *note in notes) @autoreleasepool {
-        if (judged(note)) {
+        if (judged(note, counts)) {
             double chance = [taste chanceOf:note];
             add(score, chance, note.end == SGDJEndFinished);
             [losses addObject:@(lossOf(chance, note.end == SGDJEndFinished))];
@@ -106,7 +115,8 @@ static NSArray<NSNumber *> *replay(NSArray<SGDJNote *> *notes, NSArray<NSString 
 static Score average(NSArray<SGDJNote *> *notes) {
     Score score = {0};
     double ended = 1, all = 2;
-    for (SGDJNote *note in notes) if (judged(note)) {
+    NSHashTable<SGDJNote *> *counts = countsIn(notes);
+    for (SGDJNote *note in notes) if (judged(note, counts)) {
         add(&score, ended / all, note.end == SGDJEndFinished);
         ended += note.end == SGDJEndFinished;
         all++;
@@ -133,8 +143,9 @@ int DJReplay(NSString *history, NSString *songs) {
         if (!note) continue;
         note.facts = facts[note.song];
         [notes addObject:note];
-        known += judged(note) && note.facts;
     }
+    NSHashTable<SGDJNote *> *counts = countsIn(notes);
+    for (SGDJNote *note in notes) known += judged(note, counts) && note.facts;
     Score mean = average(notes), today = {0};
     if (!mean.count) {
         printf("no song of the DJ's own in this file\n");
@@ -145,7 +156,7 @@ int DJReplay(NSString *history, NSString *songs) {
     show("one average", mean);
     show("the DJ's model", today);
     Score then = {0};   // by an older version of it, perhaps
-    for (SGDJNote *note in notes) if (judged(note) && note.odds.ends) add(&then, note.odds.ends, note.end == SGDJEndFinished);
+    for (SGDJNote *note in notes) if (judged(note, counts) && note.odds.ends) add(&then, note.odds.ends, note.end == SGDJEndFinished);
     if (then.count) show("what was said on the phone", then);
     printf("\nwith one more feature: change of the log loss for each song, below 0 is better, and the error of it\n");
     for (NSString *feature in features()) {
@@ -300,13 +311,13 @@ static SGDJNote *noteFor(int song, double at, BOOL ended, double lasted) {
     return note;
 }
 
-typedef struct { double loss, ended, liked, fresh, artists, genres, again; int picks; } Result;
-typedef struct { NSString *with; BOOL late; } Way;   // how the DJ picks: by which more features, and whether each set is picked only when the last one is over
+typedef struct { double loss, ended, liked, fresh, artists, genres, again; int picks, untouched; } Result;   // the last: songs in a row that they let play
+typedef struct { NSString *with; BOOL late, redraws; } Way;   // how the DJ picks: by which more features, and whether each set is picked only when the last one is over, or its songs drawn again then from those that were looked at
 
 // One song plays. How many played in this mood.
 static int hear(Listener *who, NSString *feature, int song, SGDJSource *source, NSArray<SGDJSource *> *sources, double *now, int *before, Result *result, int *perGenre, NSMutableSet<NSNumber *> *heard, NSMutableSet<NSNumber *> *artists,
                 NSMutableArray<NSNumber *> *ended, SGDJTaste *taste, NSMutableArray<SGDJNote *> *history, unsigned short *own, int number) {
-    if (*before < 0) number = 0;
+    if (*before < 0) number = result->untouched = 0;
     if (who->moves && number % (who->moves == 1 ? 14 : who->moves == 2 ? 3 : 1000) == 0) {
         for (int i = 0; i < kGenres; i++) who->wants[i] = erand48(own) < 0.3 ? 1 : -0.5;
         who->lively = erand48(own) < 0.5 ? 0.9 : -0.9;
@@ -324,6 +335,8 @@ static int hear(Listener *who, NSString *feature, int song, SGDJSource *source, 
     result->ended += chance;
     result->liked += chance * love;
     result->picks++;
+    note.alone = result->untouched;
+    result->untouched = ends ? result->untouched + 1 : 0;
     result->again += [heard containsObject:@(song)];
     [heard addObject:@(song)];
     result->fresh += ![artists containsObject:@(artistOf(song))];
@@ -333,6 +346,7 @@ static int hear(Listener *who, NSString *feature, int song, SGDJSource *source, 
         SGDJNote *like = noteFor(song, *now - 20, YES, 0);
         like.what = SGDJNoteLiked;
         like.traits = note.traits;
+        note.alone = result->untouched = 0;
         [taste take:like];
         [history addObject:like];
     }
@@ -396,7 +410,7 @@ static Result live(const Listener *of, NSString *feature, Way way, int plays, lo
             }
             if (tries > 2000 || ![recent containsObject:@(song)]) found[sWorld[song].song] = @(song);
         }
-        looked[from.uri] = found.allValues;
+        looked[from.uri] = [found objectsForKeys:[found.allKeys sortedArrayUsingSelector:@selector(compare:)] notFoundMarker:@0];
         NSArray<NSString *> *songs = SGDJLeaned([found.allKeys sortedArrayUsingSelector:@selector(compare:)], NO, 7, ^double(NSString *address) { return worth(found[address].intValue, from, NO); }, ^{ return drand48(); });
         NSArray<NSNumber *> *picked = [found objectsForKeys:songs notFoundMarker:@0];
         [recent addObjectsFromArray:picked];
@@ -408,6 +422,18 @@ static Result live(const Listener *of, NSString *feature, Way way, int plays, lo
         }
         return picked;
     };
+    // The introduction names the first song, so that one stays.
+    NSArray<NSNumber *> *(^again)(NSArray<NSNumber *> *, SGDJSource *) = ^(NSArray<NSNumber *> *picked, SGDJSource *from) {
+        NSMutableArray<NSNumber *> *all = [looked[from.uri] mutableCopy];
+        [all removeObject:picked[0]];
+        [all insertObject:picked[0] atIndex:0];
+        NSArray<NSString *> *songs = SGDJLeaned([all valueForKey:@"stringValue"], YES, 7, ^double(NSString *song) { return worth(song.intValue, from, NO); }, ^{ return drand48(); });
+        [recent removeObjectsInArray:picked];
+        NSMutableArray<NSNumber *> *new = [NSMutableArray array];
+        for (NSString *song in songs) [new addObject:@(song.intValue)];
+        [recent addObjectsFromArray:new];
+        return new;
+    };
     NSArray<NSNumber *> *ready;
     SGDJSource *readyFrom;
     for (NSUInteger set = 0; result.picks < plays; set++) @autoreleasepool {
@@ -417,7 +443,7 @@ static Result live(const Listener *of, NSString *feature, Way way, int plays, lo
             [ended removeAllObjects];
             ready = nil;
         }
-        NSArray<NSNumber *> *songs = ready ?: pick(set);
+        NSArray<NSNumber *> *songs = ready && way.redraws ? again(ready, readyFrom) : ready ?: pick(set);
         SGDJSource *from = ready ? readyFrom : source;
         ready = nil;
         // The phone picks the next set as soon as this one plays.
@@ -470,7 +496,24 @@ int DJListeners(int count, int plays, NSArray<NSString *> *some, double scale) {
     return 0;
 }
 
-// Each way of picking against the DJ of 1.0.0-beta.30, for listeners of four sorts. Differences, of the same listeners.
+// "likes=1,artist=1,redraws=1"
+static Way wayOf(NSString *said) {
+    Way way = {0};
+    SGDJCounts = (SGDJParts){0};
+    for (NSString *part in [said componentsSeparatedByString:@","]) {
+        NSArray<NSString *> *is = [part componentsSeparatedByString:@"="];
+        double to = is.lastObject.doubleValue;
+        if ([is[0] isEqual:@"numbers"]) SGDJCounts.numbers = to;
+        if ([is[0] isEqual:@"artist"]) SGDJCounts.artist = to;
+        if ([is[0] isEqual:@"likes"]) SGDJCounts.likes = to;
+        if ([is[0] isEqual:@"unsure"]) SGDJCounts.unsure = to;
+        if ([is[0] isEqual:@"late"]) way.late = to > 0;
+        if ([is[0] isEqual:@"redraws"]) way.redraws = to > 0;
+    }
+    return way;
+}
+
+// Each way of picking against that of 1.0.0-beta.30, or against BASE, for listeners of four sorts. Differences, of the same listeners.
 int DJWays(int count, int plays, NSArray<NSString *> *ways) {
     long first = getenv("FIRST") ? atol(getenv("FIRST")) : 20000;   // other listeners, to confirm what was chosen on these
     makeWorld();
@@ -486,16 +529,7 @@ int DJWays(int count, int plays, NSArray<NSString *> *ways) {
             who->moves = sort == 4 ? 3 : sort == 3 ? 0 : (int)sort;
             double all[2][6];
             for (int new = 0; new < 2; new++) {
-                Way way = {0};
-                SGDJCounts = (SGDJParts){0};
-                if (new) for (NSString *part in [said componentsSeparatedByString:@","]) {
-                    NSArray<NSString *> *is = [part componentsSeparatedByString:@"="];
-                    double to = is.lastObject.doubleValue;
-                    if ([is[0] isEqual:@"numbers"]) SGDJCounts.numbers = to;
-                    if ([is[0] isEqual:@"likes"]) SGDJCounts.likes = to;
-                    if ([is[0] isEqual:@"unsure"]) SGDJCounts.unsure = to;
-                    if ([is[0] isEqual:@"late"]) way.late = to > 0;
-                }
+                Way way = wayOf(new ? said : getenv("BASE") ? @(getenv("BASE")) : @"");
                 Result one = live(who, sort == 3 ? cares_[(NSUInteger)i % 4] : nil, way, plays, first + 10000 + i, nil);
                 double picks = one.picks, is[6] = {100 - 100 * one.ended / picks, 1000 * one.liked / picks, 100 * one.fresh / picks, one.artists, one.genres, 100 * one.again / picks};
                 memcpy(all[new], is, sizeof is);
@@ -557,6 +591,100 @@ int DJOwnPlays(int count, int plays) {
         free(who);
     }
     for (int album = 0; album < 2; album++) printf("  %s: %.4f without their own songs, %.4f with them as they count now, %.4f with twice that\n", album ? "half of their own plays are albums that nobody hears" : "they hear all that they play                       ", of(own[album][0]), of(own[album][1]), of(own[album][2]));
+    return 0;
+}
+
+typedef struct { double said, ends, empties, away; int picks; } Room;
+static NSString *const kEmpty = @"sound:empty";
+
+// A listener's sets, two sessions a day. In every second session one who `leaves` goes out for 2 to 5 hours, and the DJ plays on to its last song. Back again they pause or skip like at any other time. What is
+// known of them is measured while they are there.
+static Room dwell(const Listener *who, int plays, BOOL leaves, long seed) {
+    enum { kSession = 28, kSet = 7 };
+    srand48(seed);
+    int genres[kSources][2], untouched = 0;
+    NSArray<SGDJSource *> *sources = sourcesOf(genres);
+    SGDJTaste *taste = [[SGDJTaste alloc] initWithTold:nil forgot:nil];
+    taste.tries = ^(SGDJNote *note) { return [note.output isEqual:kEmpty] ? @{kEmpty: @0} : @{}; };   // counts what was learned of an empty room, and changes nothing
+    Room room = {0};
+    double now = kNow - plays / 56.0 * kDay, back = 0;
+    NSString *last;
+    __block SGDJSource *source;
+    NSMutableArray<NSNumber *> *left = [NSMutableArray array];
+    for (NSUInteger set = 0, song = 0, session = 0; room.picks < plays;) @autoreleasepool {
+        if (song == kSession) {
+            song = untouched = 0;
+            session++;
+            now += kDay / 2 - 70 * 60;
+        }
+        if (!left.count) {
+            source = SGDJNextSource(sources, set++, last, [taste weightsAt:now], ^{ return drand48(); });
+            last = source.uri;
+            NSMutableDictionary<NSString *, NSNumber *> *found = [NSMutableDictionary dictionary];
+            while (found.count < 2 * kSet) {
+                int one = songFrom((int)[sources indexOfObject:source], source.kind, genres, who);
+                found[sWorld[one].song] = @(one);
+            }
+            for (NSString *one in SGDJLeaned([found.allKeys sortedArrayUsingSelector:@selector(compare:)], NO, kSet, ^double(NSString *address) {
+                return [taste leanTo:[sWorld[found[address].intValue] traits] late:NO at:now];
+            }, ^{ return drand48(); })) [left addObject:found[one]];
+        }
+        int one = left[0].intValue;
+        [left removeObjectAtIndex:0];
+        if (leaves && session % 2 && song == kSession / 2 && !back) back = now + 3600 * (2 + 3 * drand48());
+        BOOL empty = now < back;
+        double chance = chanceOf(who, nil, one, -1, source.kind, (int)[sources indexOfObject:source]);
+        BOOL ends = empty || drand48() < chance;
+        double lasts = ends ? sWorld[one].length : 60;
+        now += lasts;
+        SGDJNote *note = noteFor(one, now, ends, lasts);
+        note.what = SGDJNotePlayed;
+        note.traits = note.facts.traits;
+        note.kind = source.kind;
+        note.source = note.sourceName = source.uri;
+        if (empty && now >= back && drand48() < 0.5) untouched = 0;   // they come back during this one, and pause
+        note.alone = untouched;
+        untouched = ends ? untouched + 1 : 0;
+        if (empty) {
+            note.output = kEmpty;
+            room.away++;
+        } else {
+            back = 0;
+            song++;
+            room.picks++;
+            room.ends += chance;
+            room.said += [taste chanceOf:note];
+        }
+        [taste take:note];
+    }
+    room.empties = [[[taste valueForKey:@"_scores"][kEmpty] valueForKey:@"songs"] doubleValue];
+    return room;
+}
+
+int DJRooms(int count, int plays) {
+    makeWorld();
+    printf("%d made-up listeners of each sort, %d songs that each was there for. The chance the DJ gives a song on average, how many they really hear to the end, and what it learned from an empty room:\n", count, plays);
+    static const struct { const char *name; double all; } kSorts[] = {{"ordinary", 0.6}, {"skips rarely", 2}, {"skips a lot", -0.8}};
+    for (int sort = 0; sort < 3; sort++) for (int leaves = 0; leaves < 2; leaves++) {
+        Mean said = {0}, ends = {0}, empties = {0}, away = {0}, off = {0};
+        for (int i = 0; i < count; i++) @autoreleasepool {
+            Listener *who = calloc(1, sizeof *who);
+            srand48(40000 + i);
+            meet(who);
+            who->all = kSorts[sort].all;
+            Room room = dwell(who, plays, leaves, 50000 + i);
+            put(&said, 100 * room.said / room.picks);
+            put(&ends, 100 * room.ends / room.picks);
+            put(&off, 100 * (room.said - room.ends) / room.picks);
+            put(&empties, room.empties);
+            put(&away, room.away);
+            free(who);
+        }
+        printf("  %-12s %-17s said %.1f %%, heard %.1f %% (%.1f): %+.1f off (%.1f)", kSorts[sort].name, leaves ? "leaves the room" : "always there", of(said), of(ends), errorOf(ends), of(off), errorOf(off));
+        if (leaves) printf(", learned from %.0f of %.0f songs that nobody heard", of(empties), of(away));
+        printf("\n");
+        fflush(stdout);
+    }
     return 0;
 }
 

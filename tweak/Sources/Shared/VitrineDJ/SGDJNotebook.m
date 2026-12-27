@@ -6,7 +6,7 @@ static NSString *clean(NSString *text) {
 
 @implementation SGDJOdds
 - (id)copyWithZone:(NSZone *)zone { return self; }
-- (NSString *)text { return [NSString stringWithFormat:@"%.3g:%.3g:%ld:%ld:%.3f:%.2f", _ofSource, _ofSong, (long)_sources, (long)_songs, _ends, _worth]; }
+- (NSString *)text { return [NSString stringWithFormat:@"%.3g:%.3g:%ld:%ld:%.3f:%.2f:%ld:%d", _ofSource, _ofSong, (long)_sources, (long)_songs, _ends, _worth, (long)_rules, _known]; }
 + (instancetype)oddsOf:(NSString *)text {
     NSArray<NSString *> *parts = [text componentsSeparatedByString:@":"];
     if (parts.count < 4) return nil;
@@ -18,6 +18,10 @@ static NSString *clean(NSString *text) {
     if (parts.count > 5) {
         odds.ends = parts[4].doubleValue;
         odds.worth = parts[5].doubleValue;
+    }
+    if (parts.count > 7) {
+        odds.rules = parts[6].integerValue;
+        odds.known = parts[7].boolValue;
     }
     return odds;
 }
@@ -33,10 +37,13 @@ static NSString *clean(NSString *text) {
 // A new field goes at the end: a line of an older version has fewer.
 - (NSString *)line {
     NSString *(^some)(double) = ^(double number) { return round(number) ? [NSString stringWithFormat:@"%.0f", number] : @""; };
-    return [[[@[[NSString stringWithFormat:@"%C", _what], [NSString stringWithFormat:@"%.0f", _at], clean(_song), clean(_artist), clean(_artistName), clean(_source), clean(_sourceName),
+    NSString *line = [[@[[NSString stringWithFormat:@"%C", _what], [NSString stringWithFormat:@"%.0f", _at], clean(_song), clean(_artist), clean(_artistName), clean(_source), clean(_sourceName),
                @(_kind), @(_place), [NSString stringWithFormat:@"%.0f", _heard], [NSString stringWithFormat:@"%.0f", _length], @(_end), @(_alone), @(_asked), clean(_output), clean(_context), clean([_traits componentsJoinedByString:@","]), clean(_title),
                some(_zone), some(_lasted), clean(_list), clean(_start), clean(_states), some(_ahead), some(_back), some(_again), clean(_odds.text), clean(_cut)] arrayByAddingObjectsFromArray:_more ?: @[]]
-             componentsJoinedByString:@"\t"] stringByAppendingString:@"\n"];
+             componentsJoinedByString:@"\t"];
+    // A choice uses the first fields only.
+    if (_what == SGDJNoteChoice) line = [line stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    return [line stringByAppendingString:@"\n"];
 }
 + (instancetype)noteOf:(NSString *)line {
     NSArray<NSString *> *parts = [line componentsSeparatedByString:@"\t"];
@@ -152,20 +159,32 @@ static dispatch_queue_t theQueue(void) {
 - (void)write:(NSArray<SGDJNote *> *)notes { writeLines(_file, [notes valueForKey:@"line"]); }
 
 static BOOL hides(SGDJNote *note) { return note.what == SGDJNoteHidden || note.what == SGDJNoteUnhidden; }
+static BOOL isOther(SGDJNote *note) { return note.what == SGDJNoteOwn || note.what == SGDJNoteElse || note.what == SGDJNoteAutoplay; }
+
+// Whether some of a long file went.
+static BOOL cut(NSMutableArray<SGDJNote *> *notes) {
+    if (notes.count <= SGDJNotesMost) return NO;
+    NSUInteger before = notes.count;
+    // A hidden song stays hidden, however long ago that was.
+    NSIndexSet *(^old)(BOOL (^)(SGDJNote *)) = ^(BOOL (^is)(SGDJNote *)) {
+        return [notes indexesOfObjectsAtIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, notes.count - SGDJNotesMost)] options:0 passingTest:^BOOL(SGDJNote *note, NSUInteger i, BOOL *stop) { return is(note); }];
+    };
+    NSUInteger over = old(^BOOL(SGDJNote *note) { return !hides(note); }).count;
+    NSIndexSet *others = [notes indexesOfObjectsPassingTest:^BOOL(SGDJNote *note, NSUInteger i, BOOL *stop) { return isOther(note); }];
+    __block NSUInteger go = others.count > SGDJOthersMost ? MIN(over, others.count - SGDJOthersMost) : 0;
+    [notes removeObjectsAtIndexes:[others indexesPassingTest:^BOOL(NSUInteger i, BOOL *stop) { return go && go--; }]];
+    if (notes.count > SGDJNotesMost) {
+        NSUInteger hidden = old(^(SGDJNote *note) { return hides(note); }).count;
+        __block NSUInteger spare = hidden > SGDJHiddenMost ? hidden - SGDJHiddenMost : 0;
+        [notes removeObjectsAtIndexes:old(^BOOL(SGDJNote *note) { return !hides(note) || (spare && spare--); })];
+    }
+    return notes.count < before;
+}
 
 - (void)read:(id (^)(NSArray<SGDJNote *> *))use then:(void (^)(id))done {
     dispatch_async(_queue, ^{
         NSMutableArray<SGDJNote *> *notes = [self notes];
-        if (notes.count > SGDJNotesMost) {
-            // A hidden song stays hidden, however long ago that was.
-            NSRange old = NSMakeRange(0, notes.count - SGDJNotesMost);
-            NSArray<SGDJNote *> *kept = [[notes subarrayWithRange:old] filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(SGDJNote *note, NSDictionary *b) { return hides(note); }]];
-            if (kept.count > SGDJHiddenMost) kept = [kept subarrayWithRange:NSMakeRange(kept.count - SGDJHiddenMost, SGDJHiddenMost)];
-            if (kept.count < old.length) {
-                [notes replaceObjectsInRange:old withObjectsFromArray:kept];
-                [self write:notes];
-            }
-        }
+        if (cut(notes)) [self write:notes];
         id answer = use(notes);
         dispatch_async(dispatch_get_main_queue(), ^{ done(answer); });
     });
