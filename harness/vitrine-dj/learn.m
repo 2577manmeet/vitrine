@@ -1011,8 +1011,21 @@ static void loves(void) {
     CHECK(of(safe, @"spotify:track:other", nil) > 0.3 && of(left_, @"spotify:track:other", nil) < -0.3 && of(nil, @"spotify:track:other", nil) == 0, "an artist whose songs they finish comes more often than one whose songs they leave (%.2f, %.2f)", of(safe, @"spotify:track:other", nil), of(left_, @"spotify:track:other", nil));
     CHECK(of(safe, both[0].song, nil) == 0 && of(left_, both[1].song, nil) < -0.3 && of(safe, both[0].song, SGDJToldAlso(nil, safe, nil, SGDJWordMore, now)) > 1, "with other songs than those that played, unless they said that they want more of the artist");
     SGDJCounts = counts;
-    // A song that they let play counts for its artist's likes only once it is clear that they heard it.
     SGDJCounts.artist = SGDJCounts.unsure = 0;
+    NSMutableArray<SGDJNote *> *search = [NSMutableArray array];
+    for (int i = 0; i < 4; i++) {
+        SGDJNote *one = by(dear, 4);
+        one.at = kStart - 1000 + 5 * i;
+        [search addObject:one];
+    }
+    [search addObject:by(safe, 200)];
+    search.lastObject.at = kStart - 700;
+    CHECK(worth(search, dear) == 0 && worth(@[search[0], search.lastObject], dear) < 0, "the skips of a search say nothing of what they like, a quick skip by itself does");
+    SGDJNote *first = by(dear, 200), *early2 = what(SGDJNoteLiked, first, -2 * kDay), *own2 = what(SGDJNoteOwn, first, 1000);
+    own2.heard = 200;
+    own2.end = SGDJEndFinished;
+    CHECK(worth(@[early2, first, own2], dear) > 0 && fabs(worth(@[early2, first, own2, what(SGDJNoteUnliked, first, 2000)], dear) - worth(@[early2, first, own2], dear)) < 0.001, "an unlike takes nothing back when its like did not count");
+    // A song that they let play counts for its artist's likes only once it is clear that they heard it.
     SGDJNote *quiet = by(dear, 200), *touch = by(safe, 60);
     quiet.alone = 5;
     CHECK(worth(@[quiet], dear) == 0 && worth(@[quiet, touch], dear) < 0, "that a song was not liked says nothing while the room can be empty");

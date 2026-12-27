@@ -257,15 +257,15 @@ static void learn(BOOL heard, double weight, NSArray<SGDJScore *> *scores, NSArr
     for (SGDJScore *score in scores) score->songs++;
 }
 
-// A song was `liked` or not, and counts by `weight`.
-- (void)likes:(BOOL)liked weight:(double)weight from:(SGDJNote *)note {
-    if (!note.artist.length || note.at <= _forgot[note.artist].doubleValue) return;
+// A song was `liked` or not, and counts by `weight`. How far that moved its artist's.
+- (double)likes:(BOOL)liked weight:(double)weight from:(SGDJNote *)note {
+    if (!note.artist.length || note.at <= _forgot[note.artist].doubleValue) return 0;
     SGDJScore *artist = _liking[note.artist] ?: (_liking[note.artist] = [SGDJScore start:0 deviation:0.7 days:180]);
     [_likes ageTo:note.at];
     [artist ageTo:note.at];
     double before = artist->mean;
     learn(liked, weight, @[_likes, artist], @[@1, @1]);
-    if (liked && _liked[note.song] && !_moved[note.song]) _moved[note.song] = @(artist->mean - before);
+    return artist->mean - before;
 }
 
 - (void)save:(SGDJNote *)note up:(BOOL)up counts:(BOOL)counts {
@@ -371,7 +371,7 @@ static BOOL touches(SGDJNote *note, NSInteger alone) {
             {
                 BOOL counts = [self hasPlayed:note.song] && !_liked[note.song];
                 _liked[note.song] = @(note.at);
-                if (counts) [self likes:YES weight:1 from:note];
+                if (counts) _moved[note.song] = @([self likes:YES weight:1 from:note]);
             }
             [self save:note up:YES counts:YES];
             return;
@@ -402,12 +402,15 @@ static BOOL touches(SGDJNote *note, NSInteger alone) {
     }
     // One that was liked while it played for the first time counts now, however it ended, and one liked later counted then.
     BOOL during = ![self hasPlayed:note.song] && _liked[note.song].doubleValue >= note.at - MAX(note.lasted, note.heard) - 5;
-    if (during) [self likes:YES weight:1 from:note];
-    else if (note.end == SGDJEndSkipped || (SGDJHeardOut(note) && !waits)) [self loves:note];
-    [_played addObject:note.song];
     BOOL quick = note.end == SGDJEndSkipped && note.heard < SGDJQuick && !note.asked;
+    if (during) _moved[note.song] = @([self likes:YES weight:1 from:note]);
+    else if (!quick && (note.end == SGDJEndSkipped || (SGDJHeardOut(note) && !waits))) [self loves:note];
+    [_played addObject:note.song];
     if (!quick || note.at - _quick.lastObject.at > 30) {
-        if (!_searches) for (SGDJNote *one in _quick) [self learn:NO from:one];
+        if (!_searches) for (SGDJNote *one in _quick) {
+            [self loves:one];
+            [self learn:NO from:one];
+        }
         [_quick removeAllObjects];
         _searches = NO;
     }
