@@ -10,6 +10,24 @@ SGDJEnd SGDJEndAt(double heard, double length) {
     return length > 0 && (heard >= length - 15 || heard >= length * 0.85) ? SGDJEndFinished : SGDJEndSkipped;
 }
 
+BOOL SGDJHeardOut(SGDJNote *note) {
+    if (note.end != SGDJEndFinished || [note.states containsString:SGDJStateNoSkip]) return NO;
+    return !note.ahead || note.again || note.heard - note.ahead + note.back >= note.length / 2;   // an intro or an end that was passed over is no matter
+}
+
+SGDJNote *SGDJCandidate(NSString *song, SGDJSong *facts, SGDJSource *source, double at) {
+    SGDJNote *note = [SGDJNote new];
+    note.what = SGDJNotePlayed;
+    note.at = at;
+    note.song = song;
+    note.facts = facts;
+    note.traits = facts.traits;
+    note.artist = facts.artists.firstObject;
+    note.source = source.uri;
+    note.kind = source.kind;
+    return note;
+}
+
 BOOL SGDJSearches(NSArray<NSNumber *> *skips) {
     BOOL (^within)(NSUInteger, double) = ^BOOL(NSUInteger count, double seconds) {
         return skips.count >= count && skips.lastObject.doubleValue - skips[skips.count - count].doubleValue <= seconds;
@@ -70,6 +88,8 @@ static const double kThought = 0.35;   // a score that the DJ says out loud
 static const double kLate = 0.3;        // what the late hour says for a calm song and against a lively one, until late plays say something else: less than a trait that was learned
 static const double kLeans = 0.1;       // a trait this far from nothing is looked for in songs
 enum { kThoughtSongs = 5, kAlone = 3 };
+static const double kThere = 3600;     // seconds before a touch in which the listener was there too
+static const double kAway = 5400;      // but when nothing was touched for longer than this, they came back to a room that was empty
 
 @implementation SGDJTaste {
     NSMutableDictionary<NSString *, NSNumber *> *_forgot;
@@ -83,6 +103,7 @@ enum { kThoughtSongs = 5, kAlone = 3 };
     NSMutableSet<NSString *> *_met;                            // every song that something was written down of
     NSMutableArray<SGDJNote *> *_quick;   // skips in a row that can turn out to be a search, which counts for nothing
     BOOL _searches;
+    NSMutableArray<SGDJNote *> *_waits;   // songs that ended after kAlone others without a touch. They count once the listener shows that they are there
 }
 
 - (instancetype)initWithTold:(NSDictionary *)told forgot:(NSDictionary *)forgot {
@@ -100,6 +121,7 @@ enum { kThoughtSongs = 5, kAlone = 3 };
     _returned = [NSMutableSet set];
     _met = [NSMutableSet set];
     _quick = [NSMutableArray array];
+    _waits = [NSMutableArray array];
     return self;
 }
 
@@ -215,7 +237,7 @@ static void learn(BOOL heard, double weight, NSArray<SGDJScore *> *scores, NSArr
 // A song that the listener asked for, queued or played says something for its artist and its traits when it was heard. When it was not, the request can have been
 // understood wrong.
 - (void)chosen:(SGDJNote *)note {
-    if (note.end != SGDJEndFinished || note.alone >= kAlone) return;
+    if (!SGDJHeardOut(note)) return;
     SGDJScore *artist = [self scoreOf:note.artist named:note.artistName for:note];
     NSMutableArray<NSNumber *> *parts = [NSMutableArray arrayWithArray:artist ? @[@1] : @[]];
     NSArray<SGDJScore *> *scores = [artist ? @[artist] : @[] arrayByAddingObjectsFromArray:[self traitsOf:note parts:parts]];
@@ -253,7 +275,7 @@ static void learn(BOOL heard, double weight, NSArray<SGDJScore *> *scores, NSArr
         [_returned addObject:note.song];
         _finds[note.song] = @(note.at);
     }
-    else if (new && note.end == SGDJEndFinished && note.alone < kAlone) _finds[note.song] = @(note.at);
+    else if (new && SGDJHeardOut(note) && note.alone < kAlone) _finds[note.song] = @(note.at);
     [_met addObject:note.song];
 }
 
@@ -273,8 +295,41 @@ static void learn(BOOL heard, double weight, NSArray<SGDJScore *> *scores, NSArr
     }];
 }
 
+#pragma mark - An empty room
+
+// Whether the listener touched something after a song that ended when `alone` others had ended without a touch.
+static BOOL touches(SGDJNote *note, NSInteger alone) {
+    switch (note.what) {
+        case SGDJNotePlayed: case SGDJNoteQueued: case SGDJNoteOwn: case SGDJNoteElse: case SGDJNoteAutoplay:
+            return note.end == SGDJEndSkipped || note.end == SGDJEndSearched || note.ahead || note.back || note.alone <= alone;   // with a pause or a tap in between it is counted anew
+        default: return YES;   // a like, a hidden song, a playlist
+    }
+}
+
+// A song that ended untouched after others can have played to an empty room, so it waits. If it never counted, the DJ would learn from every skip and from few of the songs that were let play.
+- (BOOL)waits:(SGDJNote *)note {
+    BOOL away = _waits.count && note.at - _waits[0].at > kAway;
+    if (_waits.count && touches(note, _waits.lastObject.alone)) {
+        NSArray<SGDJNote *> *heard = away ? @[] : _waits;
+        _waits = [NSMutableArray array];
+        for (SGDJNote *one in heard) if (note.at - one.at <= kThere) [self heard:one];
+    }
+    BOOL counts = note.what == SGDJNotePlayed || note.what == SGDJNoteQueued || note.what == SGDJNoteOwn;
+    if (!counts || note.alone < kAlone || note.ahead || note.back || !SGDJHeardOut(note)) return NO;
+    if (away && _waits.count > 1) [_waits removeLastObject];   // none of them counts any more, but for when it began and how many there were
+    [_waits addObject:note];
+    return YES;
+}
+
+- (void)heard:(SGDJNote *)note {
+    if (note.what != SGDJNotePlayed || note.asked) [self chosen:note];
+    else [self learn:YES from:note];
+}
+
 - (void)take:(SGDJNote *)note {
+    if (note.what == SGDJNoteChoice) return;   // of no song, so nobody met one
     [self find:note];
+    BOOL waits = [self waits:note];
     switch (note.what) {
         case SGDJNoteLiked:
         case SGDJNoteAdded: [self save:note up:YES counts:YES]; return;
@@ -289,7 +344,7 @@ static void learn(BOOL heard, double weight, NSArray<SGDJScore *> *scores, NSArr
             [self save:note up:YES counts:NO];
             return;
         case SGDJNoteQueued:
-        case SGDJNoteOwn: [self chosen:note]; return;
+        case SGDJNoteOwn: if (!waits) [self chosen:note]; return;
         case SGDJNotePlayed: break;
         case SGDJNoteRemoved: return;   // tidying up a playlist
         default: return;                // only written down, or of a newer version
@@ -305,9 +360,8 @@ static void learn(BOOL heard, double weight, NSArray<SGDJScore *> *scores, NSArr
         [_quick addObject:note];
         _searches |= SGDJSearches([_quick valueForKey:@"at"]);
     }
-    else if (note.asked) [self chosen:note];
-    else if (note.end == SGDJEndSkipped) [self learn:NO from:note];
-    else if (note.end == SGDJEndFinished && note.alone < kAlone) [self learn:YES from:note];   // else the phone may play to an empty room
+    else if (note.end == SGDJEndSkipped && !note.asked) [self learn:NO from:note];
+    else if (SGDJHeardOut(note) && !waits) [self heard:note];
 }
 
 #pragma mark - What comes of it
@@ -346,9 +400,13 @@ static void learn(BOOL heard, double weight, NSArray<SGDJScore *> *scores, NSArr
 }
 
 - (BOOL)leavesOut:(NSString *)artist at:(double)now random:(double (^)(void))random {
-    if (!artist) return NO;
-    if ([self neverPlays:artist]) return YES;
-    return [self scoreFor:artist at:now] < kLeftOut && random() < 0.75;
+    double in = [self letsIn:artist at:now];
+    return in == 0 || (in < 1 && random() < 1 - in);
+}
+
+- (double)letsIn:(NSString *)artist at:(double)now {
+    if (!artist) return 1;
+    return [self neverPlays:artist] ? 0 : [self scoreFor:artist at:now] < kLeftOut ? 0.25 : 1;
 }
 
 - (BOOL)leavesOutAnyAt:(double)now {
@@ -362,6 +420,8 @@ static void learn(BOOL heard, double weight, NSArray<SGDJScore *> *scores, NSArr
     for (NSString *trait in traits) if (!isLate(trait) || !_told[traitOf(trait)]) sum += (_told[trait] ? 1 : partOf(traits.count)) * [self scoreFor:trait at:now];
     return 2 * sum;
 }
+
+- (double)worthOf:(SGDJNote *)note late:(BOOL)late { return [self leanTo:note.traits late:late at:note.at]; }
 
 - (BOOL)leansAt:(double)now {
     for (NSString *subject in [_scores.allKeys arrayByAddingObjectsFromArray:_told.allKeys ?: @[]]) if (SGDJIsTrait(subject) && fabs([self scoreFor:subject at:now]) >= kLeans) return YES;
