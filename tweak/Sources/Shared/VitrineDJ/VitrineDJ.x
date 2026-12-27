@@ -1551,7 +1551,7 @@ static void queueChoice(SGDJChoice *choice, NSString *without, NSString *said, N
         NSArray<NSString *> *all = SGDJTurns(lists);
         if (choice.heard == SGDJHeardLiked) all = SGDJSpread(all, 50);   // they are all looked up below
         BOOL named = choice.first || choice.heard == SGDJHeardAlbum;
-        lookUp(named ? all : [shown(all) filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF != %@", playing]], without, YES, NO, ^(NSArray<NSString *> *kept, NSDictionary *lengths, NSDictionary *sounds) {
+        lookUp(named ? all : [shown(all) filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF != %@", playing]], without, YES, NO, ^(NSArray<NSString *> *kept, NSDictionary *lengths, NSDictionary *sounds, NSDictionary<NSString *, NSNumber *> *lets) {
             if (gone(account)) return;
             NSArray<NSString *> *songs = SGDJSongsToQueue(choice, kept ?: @[], SGDJKept()[@"recent"] ?: @[]);
             if (songs.count) addToQueue(songs, choice.name, account);
@@ -1576,7 +1576,7 @@ static void queueKind(NSNumber *kind, NSString *without, NSUInteger failures, NS
             NSSet *out = [[NSSet setWithArray:SGDJKept()[@"recent"] ?: @[]] setByAddingObjectsFromSet:SGDJTasteNow().hidden ?: NSSet.set];
             NSArray<NSString *> *songs = SGDJPickSongs(source, out, SGDJQueuedMost, chance);
             if (source.tracks && !songs.count) source.spent = YES;
-            lookUp(songs, without, NO, NO, ^(NSArray<NSString *> *kept, NSDictionary *lengths, NSDictionary *sounds) {
+            lookUp(songs, without, NO, NO, ^(NSArray<NSString *> *kept, NSDictionary *lengths, NSDictionary *sounds, NSDictionary<NSString *, NSNumber *> *lets) {
                 if (kept.count) addToQueue(kept, nil, account);
                 else queueKind(kind, without, failures + 1, account);
             });
