@@ -7,7 +7,7 @@ name: Checks
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [release/1.0]
 
 permissions:
   contents: read

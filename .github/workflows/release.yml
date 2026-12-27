@@ -1,13 +1,13 @@
-# Every push to main updates one release PR (version.txt and CHANGELOG.md from the feat:/fix:
+# On this branch, 1.0 takes bug fixes only and becomes 1.0.0. Every push to it updates one release PR (version.txt and CHANGELOG.md from the feat:/fix:
 # commits since the last release). Merging it tags vX.Y.Z and makes the GitHub Release. The second job
-# builds the newest main, with the Xcode build-ipa.yml uses, so a change that compiles only with a
+# builds its newest commit, with the Xcode build-ipa.yml uses, so a change that compiles only with a
 # newer SDK than that is caught before a release is cut from it. Nothing is attached: a .deb injected by hand
 # misses the app changes the redesign needs, so people build the full IPA (README).
 name: Release
 
 on:
   push:
-    branches: [main]
+    branches: [release/1.0]
 
 # Each job asks for what it needs: only Release Please writes, to cut the release PR and the release.
 permissions: {}
@@ -29,6 +29,8 @@ jobs:
     steps:
       - uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4
         id: release
+        with:
+          target-branch: ${{ github.ref_name }}
 
   build:
     if: github.repository == 'My-Name-Is-Jeff/vitrine'
