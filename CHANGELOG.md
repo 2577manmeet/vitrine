@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.0.0-beta.31](https://github.com/My-Name-Is-Jeff/vitrine/compare/v1.0.0-beta.30...v1.0.0-beta.31) (2026-12-27)
+
+
+### Features
+
+* **dj:** the DJ follows the mood of the session ([#738](https://github.com/My-Name-Is-Jeff/vitrine/issues/738)) ([452cc1d](https://github.com/My-Name-Is-Jeff/vitrine/commit/452cc1dd22cd0ab14b075972200a27786c7ab206))
+* **dj:** the DJ learns from songs you let play, and keeps a fuller history ([#736](https://github.com/My-Name-Is-Jeff/vitrine/issues/736)) ([4deff51](https://github.com/My-Name-Is-Jeff/vitrine/commit/4deff51455cae8c0276cdcea4e1b789dbf8567ef))
+* **dj:** the DJ picks by tempo, years, language and the artists you finish and like ([#737](https://github.com/My-Name-Is-Jeff/vitrine/issues/737)) ([08584d5](https://github.com/My-Name-Is-Jeff/vitrine/commit/08584d5dd9f2d165b870cca6afe77bc33a30aa49))
+* **i18n:** add Traditional Chinese (zh-Hant) settings translation ([#733](https://github.com/My-Name-Is-Jeff/vitrine/issues/733)) ([b926b67](https://github.com/My-Name-Is-Jeff/vitrine/commit/b926b6765f7530c855b4646aff68d63bddd03a82))
+
+
+### Fixes
+
+* **i18n:** Taiwan terms and conversion errors in Traditional Chinese ([#735](https://github.com/My-Name-Is-Jeff/vitrine/issues/735)) ([aba813f](https://github.com/My-Name-Is-Jeff/vitrine/commit/aba813fd85bcdea8035b7458688e452f1218c6f5))
+
 ## [1.0.0-beta.30](https://github.com/My-Name-Is-Jeff/vitrine/compare/v1.0.0-beta.29...v1.0.0-beta.30) (2026-12-26)
 
 
