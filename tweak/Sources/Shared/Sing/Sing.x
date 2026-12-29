@@ -661,6 +661,7 @@ static CFAbsoluteTime sg_linesReadAt;
 static int sg_stagesShown;
 static int sg_instrumentsShown;   // SGSingInstrumentsShown
 static BOOL sg_resting;
+static BOOL sg_background;                            // Spotify is not the frontmost app: the screen is off or another app is in front
 
 // Whether the model is wanted for sound that comes up and is not kept (modelNeeded).
 static BOOL sg_modelNeeded = YES;
@@ -681,7 +682,10 @@ static BOOL apartNeeded(void) {
 
 static BOOL restful(void) {
     BOOL held = sg_hot && !SGHidden(SGKeySingIgnoreHeat) && !standIn();
-    return SGSingRuns() && !SGSingMissing() && !held && !sg_stopped && !sg_refused && (!SGSingOn() || fabsf(SGSingLevel() - 1) <= 0.001f) && onlyTheVocals();
+    // In the background the separation stops: a model at work there burned past iOS's CPU limit for background apps
+    // (cpu_resource kill, 96% over 50 s) and Spotify was killed with the screen off. The song plays as it is, the
+    // model kept the usual while, and Karaoke separates again when Spotify comes to the front.
+    return sg_background || (SGSingRuns() && !SGSingMissing() && !held && !sg_stopped && !sg_refused && (!SGSingOn() || fabsf(SGSingLevel() - 1) <= 0.001f) && onlyTheVocals());
 }
 
 #pragma mark - the parts the lyrics name
@@ -2046,6 +2050,7 @@ static void readHeat(void) {
         }];
         // A load starts only while Spotify is active, so never in a launch into the background.
         [center addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+            sg_background = NO;
             sg_active = YES;
             sg_leaving = NO;
             SGSingLoaderSetForeground(YES);
@@ -2053,6 +2058,8 @@ static void readHeat(void) {
             prepareAheadSoon();
         }];
         [center addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+            // Backgrounded before anything else can start work for the front: the rest is seen by this apply.
+            sg_background = YES;
             // The last time a load may start for a while.
             sg_leaving = YES;
             if (SGSingRuns()) apply();
@@ -2095,7 +2102,8 @@ static void readHeat(void) {
                 apply();
             }
         }];
-        sg_active = UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
+        sg_background = UIApplication.sharedApplication.applicationState != UIApplicationStateActive;
+        sg_active = !sg_background;
         SGSingLoaderSetForeground(sg_active);
         readHeat();
         readRefusal();
